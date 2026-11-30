@@ -172,8 +172,7 @@ axes[1].axhline(0, color='k', linestyle='--')
 
 The disadvantage of such visualization is that all the "action" is close to the diagonal line and most of the figure is just blank space, specially as the MCMC sample size increase. A simple trick to improve the *data-ink* ratio is to plot the $\Delta$-ECDF, i.e. (observed ECDF - expected ECDF). Then a uniform distribution is a flat line that goes from (0,0) to (1, 0) as show in the bottom panel of @fig-post_pred_uniform_cdf.
 
-The following figures shows fractional rank plots for `good_sample`, `bad_sample_0` and `bad_sample_1`. 
-
+Figures @fig-rank_plot_good shows fractional rank plots for `good_sample`, `bad_sample_0` and `bad_sample_1`. The plots report p-values. Small p-values indicate evidence against uniformity, if the p-value is smaller than the chosen $\alpha$ threshold (0.01), then we will also the points contributing most to the evidence against uniformity highlighted as black dots. These points are computed using Shapley values, which measure the contribution of an individual observation to the overall test statistic, accounting for the contributions of all other observations.
 
 ```{python}
 #| label: fig-rank_plot_good
@@ -181,6 +180,7 @@ The following figures shows fractional rank plots for `good_sample`, `bad_sample
 #| fig-cap: "Rank plot for `good_sample`"
 az.plot_rank(sample, var_names=["good_sample"]);
 ```
+
 
 For `good_sample` we can see that ranks looks relative flat, the p-value helps to confirm uniformity it is higher than the 0.01 threshold. In sharp contrast `bad_sample_0` does not look uniform at all, two chains show large deviations, addtionally we now see that the p-value is very small (rounded to 0 in the plot) and the are some black dots indicates regions of the ECDF that deviate significantly from the expected uniform distribution.
 
