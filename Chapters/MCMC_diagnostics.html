@@ -636,7 +636,7 @@ window.Quarto = {
     <div>
     <div class="quarto-title-meta-heading">Modified</div>
     <div class="quarto-title-meta-contents">
-      <p class="date-modified">November 26, 2026</p>
+      <p class="date-modified">December 1, 2026</p>
     </div>
   </div>
     
@@ -674,26 +674,592 @@ window.Quarto = {
 <p>To keep the focus on the diagnostics and not on any particular Bayesian model. We are going to first create 3 synthetic samples, we will use them to emulate samples from a posterior distribution.</p>
 <ul>
 <li><code>good_sample</code>: A random sample from a <code>Gamma(2, 5)</code>. This is an example of a good sample because we are generating independent and identically distributed (iid) draws. This is the ideal scenario.</li>
-<li><code>bad_sample_0</code>: We sorted good_sample, split it into four chains, and then added a small Gaussian error. This is a representation of a bad sample because values are not independent (we sorted the values!) and they do not come from the same distribution. This represents a scenario where the sampler has very poor mixing.</li>
+<li><code>bad_sample_0</code>: We generated each chain as a stationary AR(1) process and then shifted the first and second chains by 0.5 and -0.4, respectively. This is a representation of a bad sample because values within a chain are not independent and one chain does not come from the same distribution as the others. This represents a scenario where the sampler mixes slowly and chains have settled in a different region.</li>
 <li><code>bad_sample_1</code>: we start from <code>good_chains</code>, and turn into a poor sample by randomly introducing portions where consecutive samples are highly correlated to each other. This represents a common scenario, a sampler can resolve a region of the parameter space very well, but get stuck into one or more regions.</li>
 </ul>
-<div id="d9db413e" class="cell" data-execution_count="2">
+<div id="dca54f6c" class="cell" data-execution_count="2">
 <details class="code-fold">
 <summary>Show the code for more details</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1"></a>good_sample <span class="op">=</span> pz.Gamma(<span class="dv">2</span>, <span class="dv">5</span>).rvs((<span class="dv">4</span>, <span class="dv">1000</span>), random_state<span class="op">=</span>rng)</span>
-<span id="cb1-2"><a href="#cb1-2"></a>bad_sample0 <span class="op">=</span> pz.Normal(np.sort(good_sample, axis<span class="op">=</span><span class="va">None</span>),</span>
-<span id="cb1-3"><a href="#cb1-3"></a>                        <span class="fl">0.05</span>).rvs(<span class="dv">4000</span>, random_state<span class="op">=</span>rng).reshape(<span class="dv">4</span>, <span class="op">-</span><span class="dv">1</span>)</span>
-<span id="cb1-4"><a href="#cb1-4"></a></span>
-<span id="cb1-5"><a href="#cb1-5"></a>bad_sample1 <span class="op">=</span> good_sample.copy()</span>
-<span id="cb1-6"><a href="#cb1-6"></a>stuck <span class="op">=</span> []</span>
-<span id="cb1-7"><a href="#cb1-7"></a><span class="cf">for</span> i <span class="kw">in</span> pz.DiscreteUniform(<span class="dv">0</span>, <span class="dv">900</span>).rvs(<span class="dv">4</span>, random_state<span class="op">=</span>rng):</span>
-<span id="cb1-8"><a href="#cb1-8"></a>    stuck.append((i, i<span class="op">+</span><span class="dv">50</span>))</span>
-<span id="cb1-9"><a href="#cb1-9"></a>    bad_sample1[<span class="dv">0</span>,i:i<span class="op">+</span><span class="dv">50</span>] <span class="op">=</span> pz.Beta(i, <span class="dv">150</span>).rvs(<span class="dv">50</span>, random_state<span class="op">=</span>rng)</span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1"></a><span class="im">from</span> scipy.signal <span class="im">import</span> lfilter</span>
+<span id="cb1-2"><a href="#cb1-2"></a></span>
+<span id="cb1-3"><a href="#cb1-3"></a>good_sample <span class="op">=</span> pz.Gamma(<span class="dv">2</span>, <span class="dv">5</span>).rvs((<span class="dv">4</span>, <span class="dv">1000</span>), random_state<span class="op">=</span>rng)</span>
+<span id="cb1-4"><a href="#cb1-4"></a>phi <span class="op">=</span> <span class="fl">0.4</span></span>
+<span id="cb1-5"><a href="#cb1-5"></a>noise <span class="op">=</span> pz.Normal(<span class="dv">0</span>, <span class="dv">1</span>).rvs((<span class="dv">4</span>, <span class="dv">1000</span>), random_state<span class="op">=</span>rng)</span>
+<span id="cb1-6"><a href="#cb1-6"></a>bad_sample0 <span class="op">=</span> lfilter([np.sqrt(<span class="dv">1</span> <span class="op">-</span> phi<span class="op">**</span><span class="dv">2</span>)], [<span class="dv">1</span>, <span class="op">-</span>phi], noise, axis<span class="op">=</span><span class="dv">1</span>)</span>
+<span id="cb1-7"><a href="#cb1-7"></a>bad_sample0[<span class="dv">0</span>] <span class="op">+=</span> <span class="fl">0.5</span></span>
+<span id="cb1-8"><a href="#cb1-8"></a>bad_sample0[<span class="dv">1</span>] <span class="op">-=</span> <span class="fl">0.4</span></span>
+<span id="cb1-9"><a href="#cb1-9"></a></span>
 <span id="cb1-10"><a href="#cb1-10"></a></span>
-<span id="cb1-11"><a href="#cb1-11"></a>sample <span class="op">=</span> az.convert_to_dataset({<span class="st">"good_sample"</span>:good_sample,</span>
-<span id="cb1-12"><a href="#cb1-12"></a>          <span class="st">"bad_sample_0"</span>:bad_sample0,</span>
-<span id="cb1-13"><a href="#cb1-13"></a>          <span class="st">"bad_sample_1"</span>:bad_sample1})</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb1-11"><a href="#cb1-11"></a>bad_sample1 <span class="op">=</span> good_sample.copy()</span>
+<span id="cb1-12"><a href="#cb1-12"></a>stuck <span class="op">=</span> []</span>
+<span id="cb1-13"><a href="#cb1-13"></a><span class="cf">for</span> i <span class="kw">in</span> pz.DiscreteUniform(<span class="dv">0</span>, <span class="dv">900</span>).rvs(<span class="dv">4</span>, random_state<span class="op">=</span>rng):</span>
+<span id="cb1-14"><a href="#cb1-14"></a>    stuck.append((i, i <span class="op">+</span> <span class="dv">50</span>))</span>
+<span id="cb1-15"><a href="#cb1-15"></a>    bad_sample1[<span class="dv">0</span>, i:i <span class="op">+</span> <span class="dv">50</span>] <span class="op">=</span> pz.Beta(i, <span class="dv">150</span>).rvs(<span class="dv">50</span>, random_state<span class="op">=</span>rng)</span>
+<span id="cb1-16"><a href="#cb1-16"></a></span>
+<span id="cb1-17"><a href="#cb1-17"></a>sample <span class="op">=</span> az.convert_to_dataset({<span class="st">"good_sample"</span>: good_sample,</span>
+<span id="cb1-18"><a href="#cb1-18"></a>                                <span class="st">"bad_sample_0"</span>: bad_sample0,</span>
+<span id="cb1-19"><a href="#cb1-19"></a>                                <span class="st">"bad_sample_1"</span>: bad_sample1})</span>
+<span id="cb1-20"><a href="#cb1-20"></a></span>
+<span id="cb1-21"><a href="#cb1-21"></a>az.plot_rank_dist(sample)</span>
+<span id="cb1-22"><a href="#cb1-22"></a>az.ess(sample)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
+<div class="cell-output cell-output-display" data-execution_count="2">
+<div><svg style="position: absolute; width: 0; height: 0; overflow: hidden">
+<defs>
+<symbol id="icon-database" viewbox="0 0 32 32">
+<path d="M16 0c-8.837 0-16 2.239-16 5v4c0 2.761 7.163 5 16 5s16-2.239 16-5v-4c0-2.761-7.163-5-16-5z"></path>
+<path d="M16 17c-8.837 0-16-2.239-16-5v6c0 2.761 7.163 5 16 5s16-2.239 16-5v-6c0 2.761-7.163 5-16 5z"></path>
+<path d="M16 26c-8.837 0-16-2.239-16-5v6c0 2.761 7.163 5 16 5s16-2.239 16-5v-6c0 2.761-7.163 5-16 5z"></path>
+</symbol>
+<symbol id="icon-file-text2" viewbox="0 0 32 32">
+<path d="M28.681 7.159c-0.694-0.947-1.662-2.053-2.724-3.116s-2.169-2.030-3.116-2.724c-1.612-1.182-2.393-1.319-2.841-1.319h-15.5c-1.378 0-2.5 1.121-2.5 2.5v27c0 1.378 1.122 2.5 2.5 2.5h23c1.378 0 2.5-1.122 2.5-2.5v-19.5c0-0.448-0.137-1.23-1.319-2.841zM24.543 5.457c0.959 0.959 1.712 1.825 2.268 2.543h-4.811v-4.811c0.718 0.556 1.584 1.309 2.543 2.268zM28 29.5c0 0.271-0.229 0.5-0.5 0.5h-23c-0.271 0-0.5-0.229-0.5-0.5v-27c0-0.271 0.229-0.5 0.5-0.5 0 0 15.499-0 15.5 0v7c0 0.552 0.448 1 1 1h7v19.5z"></path>
+<path d="M23 26h-14c-0.552 0-1-0.448-1-1s0.448-1 1-1h14c0.552 0 1 0.448 1 1s-0.448 1-1 1z"></path>
+<path d="M23 22h-14c-0.552 0-1-0.448-1-1s0.448-1 1-1h14c0.552 0 1 0.448 1 1s-0.448 1-1 1z"></path>
+<path d="M23 18h-14c-0.552 0-1-0.448-1-1s0.448-1 1-1h14c0.552 0 1 0.448 1 1s-0.448 1-1 1z"></path>
+</symbol>
+</defs>
+</svg>
+<style>/* CSS stylesheet for displaying xarray objects in notebooks */
+
+:root {
+  --xr-font-color0: var(
+    --jp-content-font-color0,
+    var(--pst-color-text-base rgba(0, 0, 0, 1))
+  );
+  --xr-font-color2: var(
+    --jp-content-font-color2,
+    var(--pst-color-text-base, rgba(0, 0, 0, 0.54))
+  );
+  --xr-font-color3: var(
+    --jp-content-font-color3,
+    var(--pst-color-text-base, rgba(0, 0, 0, 0.38))
+  );
+  --xr-border-color: var(
+    --jp-border-color2,
+    hsl(from var(--pst-color-on-background, white) h s calc(l - 10))
+  );
+  --xr-disabled-color: var(
+    --jp-layout-color3,
+    hsl(from var(--pst-color-on-background, white) h s calc(l - 40))
+  );
+  --xr-background-color: var(
+    --jp-layout-color0,
+    var(--pst-color-on-background, white)
+  );
+  --xr-background-color-row-even: var(
+    --jp-layout-color1,
+    hsl(from var(--pst-color-on-background, white) h s calc(l - 5))
+  );
+  --xr-background-color-row-odd: var(
+    --jp-layout-color2,
+    hsl(from var(--pst-color-on-background, white) h s calc(l - 15))
+  );
+}
+
+html[theme="dark"],
+html[data-theme="dark"],
+body[data-theme="dark"],
+body.vscode-dark {
+  --xr-font-color0: var(
+    --jp-content-font-color0,
+    var(--pst-color-text-base, rgba(255, 255, 255, 1))
+  );
+  --xr-font-color2: var(
+    --jp-content-font-color2,
+    var(--pst-color-text-base, rgba(255, 255, 255, 0.54))
+  );
+  --xr-font-color3: var(
+    --jp-content-font-color3,
+    var(--pst-color-text-base, rgba(255, 255, 255, 0.38))
+  );
+  --xr-border-color: var(
+    --jp-border-color2,
+    hsl(from var(--pst-color-on-background, #111111) h s calc(l + 10))
+  );
+  --xr-disabled-color: var(
+    --jp-layout-color3,
+    hsl(from var(--pst-color-on-background, #111111) h s calc(l + 40))
+  );
+  --xr-background-color: var(
+    --jp-layout-color0,
+    var(--pst-color-on-background, #111111)
+  );
+  --xr-background-color-row-even: var(
+    --jp-layout-color1,
+    hsl(from var(--pst-color-on-background, #111111) h s calc(l + 5))
+  );
+  --xr-background-color-row-odd: var(
+    --jp-layout-color2,
+    hsl(from var(--pst-color-on-background, #111111) h s calc(l + 15))
+  );
+}
+
+.xr-wrap {
+  display: block !important;
+  min-width: 300px;
+  max-width: 700px;
+  line-height: 1.6;
+  padding-bottom: 4px;
+}
+
+.xr-text-repr-fallback {
+  /* fallback to plain text repr when CSS is not injected (untrusted notebook) */
+  display: none;
+}
+
+.xr-header {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.xr-header {
+  border-bottom: solid 1px var(--xr-border-color);
+  margin-bottom: 4px;
+}
+
+.xr-header > div,
+.xr-header > ul {
+  display: inline;
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.xr-obj-type,
+.xr-obj-name {
+  margin-left: 2px;
+  margin-right: 10px;
+}
+
+.xr-obj-type,
+.xr-group-box-contents > label {
+  color: var(--xr-font-color2);
+  display: block;
+}
+
+.xr-sections {
+  padding-left: 0 !important;
+  display: grid;
+  grid-template-columns: 150px auto auto 1fr 0 20px 0 20px;
+  margin-block-start: 0;
+  margin-block-end: 0;
+}
+
+.xr-section-item {
+  display: contents;
+}
+
+.xr-section-item > input,
+.xr-group-box-contents > input,
+.xr-array-wrap > input {
+  display: block;
+  opacity: 0;
+  height: 0;
+  margin: 0;
+}
+
+.xr-section-item > input + label,
+.xr-var-item > input + label {
+  color: var(--xr-disabled-color);
+}
+
+.xr-section-item > input:enabled + label,
+.xr-var-item > input:enabled + label,
+.xr-array-wrap > input:enabled + label,
+.xr-group-box-contents > input:enabled + label {
+  cursor: pointer;
+  color: var(--xr-font-color2);
+}
+
+.xr-section-item > input:focus-visible + label,
+.xr-var-item > input:focus-visible + label,
+.xr-array-wrap > input:focus-visible + label,
+.xr-group-box-contents > input:focus-visible + label {
+  outline: auto;
+}
+
+.xr-section-item > input:enabled + label:hover,
+.xr-var-item > input:enabled + label:hover,
+.xr-array-wrap > input:enabled + label:hover,
+.xr-group-box-contents > input:enabled + label:hover {
+  color: var(--xr-font-color0);
+}
+
+.xr-section-summary {
+  grid-column: 1;
+  color: var(--xr-font-color2);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.xr-section-summary > em {
+  font-weight: normal;
+}
+
+.xr-span-grid {
+  grid-column-end: -1;
+}
+
+.xr-section-summary > span {
+  display: inline-block;
+  padding-left: 0.3em;
+}
+
+.xr-group-box-contents > input:checked + label > span {
+  display: inline-block;
+  padding-left: 0.6em;
+}
+
+.xr-section-summary-in:disabled + label {
+  color: var(--xr-font-color2);
+}
+
+.xr-section-summary-in + label:before {
+  display: inline-block;
+  content: "►";
+  font-size: 11px;
+  width: 15px;
+  text-align: center;
+}
+
+.xr-section-summary-in:disabled + label:before {
+  color: var(--xr-disabled-color);
+}
+
+.xr-section-summary-in:checked + label:before {
+  content: "▼";
+}
+
+.xr-section-summary-in:checked + label > span {
+  display: none;
+}
+
+.xr-section-summary,
+.xr-section-inline-details,
+.xr-group-box-contents > label {
+  padding-top: 4px;
+}
+
+.xr-section-inline-details {
+  grid-column: 2 / -1;
+}
+
+.xr-section-details {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  margin-bottom: 5px;
+}
+
+.xr-section-summary-in ~ .xr-section-details {
+  display: none;
+}
+
+.xr-section-summary-in:checked ~ .xr-section-details {
+  display: contents;
+}
+
+.xr-children {
+  display: inline-grid;
+  grid-template-columns: 100%;
+  grid-column: 1 / -1;
+  padding-top: 4px;
+}
+
+.xr-group-box {
+  display: inline-grid;
+  grid-template-columns: 0px 30px auto;
+}
+
+.xr-group-box-vline {
+  grid-column-start: 1;
+  border-right: 0.2em solid;
+  border-color: var(--xr-border-color);
+  width: 0px;
+}
+
+.xr-group-box-hline {
+  grid-column-start: 2;
+  grid-row-start: 1;
+  height: 1em;
+  width: 26px;
+  border-bottom: 0.2em solid;
+  border-color: var(--xr-border-color);
+}
+
+.xr-group-box-contents {
+  grid-column-start: 3;
+  padding-bottom: 4px;
+}
+
+.xr-group-box-contents > label::before {
+  content: "📂";
+  padding-right: 0.3em;
+}
+
+.xr-group-box-contents > input:checked + label::before {
+  content: "📁";
+}
+
+.xr-group-box-contents > input:checked + label {
+  padding-bottom: 0px;
+}
+
+.xr-group-box-contents > input:checked ~ .xr-sections {
+  display: none;
+}
+
+.xr-group-box-contents > input + label > span {
+  display: none;
+}
+
+.xr-group-box-ellipsis {
+  font-size: 1.4em;
+  font-weight: 900;
+  color: var(--xr-font-color2);
+  letter-spacing: 0.15em;
+  cursor: default;
+}
+
+.xr-array-wrap {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 20px auto;
+}
+
+.xr-array-wrap > label {
+  grid-column: 1;
+  vertical-align: top;
+}
+
+.xr-preview {
+  color: var(--xr-font-color3);
+}
+
+.xr-array-preview,
+.xr-array-data {
+  padding: 0 5px !important;
+  grid-column: 2;
+}
+
+.xr-array-data,
+.xr-array-in:checked ~ .xr-array-preview {
+  display: none;
+}
+
+.xr-array-in:checked ~ .xr-array-data,
+.xr-array-preview {
+  display: inline-block;
+}
+
+.xr-dim-list {
+  display: inline-block !important;
+  list-style: none;
+  padding: 0 !important;
+  margin: 0;
+}
+
+.xr-dim-list li {
+  display: inline-block;
+  padding: 0;
+  margin: 0;
+}
+
+.xr-dim-list:before {
+  content: "(";
+}
+
+.xr-dim-list:after {
+  content: ")";
+}
+
+.xr-dim-list li:not(:last-child):after {
+  content: ",";
+  padding-right: 5px;
+}
+
+.xr-has-index {
+  font-weight: bold;
+}
+
+.xr-var-list,
+.xr-var-item {
+  display: contents;
+}
+
+.xr-var-item > div,
+.xr-var-item label,
+.xr-var-item > .xr-var-name span {
+  background-color: var(--xr-background-color-row-even);
+  border-color: var(--xr-background-color-row-odd);
+  margin-bottom: 0;
+  padding-top: 2px;
+}
+
+.xr-var-item > .xr-var-name:hover span {
+  padding-right: 5px;
+}
+
+.xr-var-list > li:nth-child(odd) > div,
+.xr-var-list > li:nth-child(odd) > label,
+.xr-var-list > li:nth-child(odd) > .xr-var-name span {
+  background-color: var(--xr-background-color-row-odd);
+  border-color: var(--xr-background-color-row-even);
+}
+
+.xr-var-name {
+  grid-column: 1;
+}
+
+.xr-var-dims {
+  grid-column: 2;
+}
+
+.xr-var-dtype {
+  grid-column: 3;
+  text-align: right;
+  color: var(--xr-font-color2);
+}
+
+.xr-var-preview {
+  grid-column: 4;
+}
+
+.xr-index-preview {
+  grid-column: 2 / 5;
+  color: var(--xr-font-color2);
+}
+
+.xr-var-name,
+.xr-var-dims,
+.xr-var-dtype,
+.xr-preview,
+.xr-attrs dt {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 10px;
+}
+
+.xr-var-name:hover,
+.xr-var-dims:hover,
+.xr-var-dtype:hover,
+.xr-attrs dt:hover {
+  overflow: visible;
+  width: auto;
+  z-index: 1;
+}
+
+.xr-var-attrs,
+.xr-var-data,
+.xr-index-data {
+  display: none;
+  border-top: 2px dotted var(--xr-background-color);
+  padding-bottom: 20px !important;
+  padding-top: 10px !important;
+}
+
+.xr-var-attrs-in + label,
+.xr-var-data-in + label,
+.xr-index-data-in + label {
+  padding: 0 1px;
+}
+
+.xr-var-attrs-in:checked ~ .xr-var-attrs,
+.xr-var-data-in:checked ~ .xr-var-data,
+.xr-index-data-in:checked ~ .xr-index-data {
+  display: block;
+}
+
+.xr-var-data > table {
+  float: right;
+}
+
+.xr-var-data > pre,
+.xr-index-data > pre,
+.xr-var-data > table > tbody > tr {
+  background-color: transparent !important;
+}
+
+.xr-var-name span,
+.xr-var-data,
+.xr-index-name div,
+.xr-index-data,
+.xr-attrs {
+  padding-left: 25px !important;
+}
+
+.xr-attrs,
+.xr-var-attrs,
+.xr-var-data,
+.xr-index-data {
+  grid-column: 1 / -1;
+}
+
+dl.xr-attrs {
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: 125px auto;
+}
+
+.xr-attrs dt,
+.xr-attrs dd {
+  padding: 0;
+  margin: 0;
+  float: left;
+  padding-right: 10px;
+  width: auto;
+}
+
+.xr-attrs dt {
+  font-weight: normal;
+  grid-column: 1;
+}
+
+.xr-attrs dt:hover span {
+  display: inline-block;
+  background: var(--xr-background-color);
+  padding-right: 10px;
+}
+
+.xr-attrs dd {
+  grid-column: 2;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.xr-icon-database,
+.xr-icon-file-text2,
+.xr-no-icon {
+  display: inline-block;
+  vertical-align: middle;
+  width: 1em;
+  height: 1.5em !important;
+  stroke-width: 0;
+  stroke: currentColor;
+  fill: currentColor;
+}
+
+.xr-var-attrs-in:checked + label > .xr-icon-file-text2,
+.xr-var-data-in:checked + label > .xr-icon-database,
+.xr-index-data-in:checked + label > .xr-icon-database {
+  color: var(--xr-font-color0);
+  filter: drop-shadow(1px 1px 5px var(--xr-font-color2));
+  stroke-width: 0.8px;
+}
+</style><pre class="xr-text-repr-fallback">&lt;xarray.Dataset&gt; Size: 24B
+Dimensions:       ()
+Data variables:
+    good_sample   float64 8B 4.184e+03
+    bad_sample_0  float64 8B 34.28
+    bad_sample_1  float64 8B 317.2</pre><div class="xr-wrap" style="display:none"><div class="xr-header"><div class="xr-obj-type">xarray.Dataset</div></div><ul class="xr-sections"><li class="xr-section-item"><input id="section-fcd8e5f0-554e-4b40-9315-77f2e7ada456" class="xr-section-summary-in" type="checkbox" disabled=""><label for="section-fcd8e5f0-554e-4b40-9315-77f2e7ada456" class="xr-section-summary">Dimensions:</label><div class="xr-section-inline-details"></div></li><li class="xr-section-item"><input id="section-9b66b369-fb5b-41bd-95a1-7d167728a82b" class="xr-section-summary-in" type="checkbox" checked=""><label for="section-9b66b369-fb5b-41bd-95a1-7d167728a82b" class="xr-section-summary" title="Expand/collapse section">Data variables: <span>(3)</span></label><div class="xr-section-inline-details"></div><div class="xr-section-details"><ul class="xr-var-list"><li class="xr-var-item"><div class="xr-var-name"><span>good_sample</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">4.184e+03</div><input id="attrs-3bb1d860-0656-4993-80d1-ba6e8c7fd692" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-3bb1d860-0656-4993-80d1-ba6e8c7fd692" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-ce7babed-35a0-480a-b78f-822d1c357558" class="xr-var-data-in" type="checkbox"><label for="data-ce7babed-35a0-480a-b78f-822d1c357558" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(4184.08315356)</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_0</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">34.28</div><input id="attrs-c216cfa4-eecb-4453-8f7d-cd47b1b4d238" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-c216cfa4-eecb-4453-8f7d-cd47b1b4d238" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-a4f1bd55-afe6-4baf-a592-ca6ae7e4f81f" class="xr-var-data-in" type="checkbox"><label for="data-a4f1bd55-afe6-4baf-a592-ca6ae7e4f81f" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(34.27607469)</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_1</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">317.2</div><input id="attrs-eedf2361-a420-4cc7-8288-d47fea7cd0de" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-eedf2361-a420-4cc7-8288-d47fea7cd0de" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-97d8a876-c809-407b-bbad-c5cc4d213764" class="xr-var-data-in" type="checkbox"><label for="data-97d8a876-c809-407b-bbad-c5cc4d213764" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(317.18292127)</pre></div></li></ul></div></li></ul></div></div>
+</div>
+<div class="cell-output cell-output-display">
+<div>
+<figure class="figure">
+<p><img src="MCMC_diagnostics_files/figure-html/cell-3-output-2.png" width="908" height="440" class="figure-img"></p>
+</figure>
+</div>
+</div>
 </div>
 <div class="callout callout-style-default callout-note callout-titled">
 <div class="callout-header d-flex align-content-center">
@@ -752,7 +1318,7 @@ Figure&nbsp;4.2: Trace plot of a sample without issues
 </div>
 </div>
 </div>
-<p>Now let’s see an example of a bad sample. <a href="#fig-traceplot_bad_sample_0" class="quarto-xref">Figure&nbsp;<span>4.3</span></a> shows two problems. On the one hand, each chain is visiting a different region of the parameter space. We can see this from the trace plot itself and the KDE. On the other hand, even within each region, the sampler is having trouble properly exploring the space, notice how it keeps <em>moving up</em>, instead of being <strong>stationary</strong>.</p>
+<p>Now let’s see an example of a bad sample. <a href="#fig-traceplot_bad_sample_0" class="quarto-xref">Figure&nbsp;<span>4.3</span></a> shows that the chains are visiting different regions of the parameter space. We can see this from the KDE, but is not immediately obvious from the trace itself, as the chains traces overlap.</p>
 <div id="cell-fig-traceplot_bad_sample_0" class="cell" data-execution_count="5">
 <details class="code-fold">
 <summary>Code</summary>
@@ -792,30 +1358,61 @@ Figure&nbsp;4.4: Trace plot showing a sampler being stuck in 3 regions (see gray
 </div>
 </div>
 </div>
-<p>Trace plots are very popular in the Bayesian literature, they can be useful to spot some problems, but they have some limitations as we saw in the previous example. For example, it is difficult to spot problems when the chains overlap. In the next section we will see a modern alternative to trace plots, the rank plot.</p>
+<p>Trace plots are very popular in the Bayesian literature, they can be useful to spot some problems, but they have some limitations as we saw in the previous example. The main issue with trace plots is that it is difficult to spot problems when the chains overlap. In the next section we will see a modern alternative to trace plots, the rank plot.</p>
 </section>
 <section id="sec-rank-plots" class="level2" data-number="4.3">
 <h2 data-number="4.3" class="anchored" data-anchor-id="sec-rank-plots"><span class="header-section-number">4.3</span> Rank plots</h2>
 <p>Rank plots provide an alternative way to diagnose MCMC samples <span class="citation" data-cites="vehtari_2021">(<a href="References.html#ref-vehtari_2021" role="doc-biblioref">Vehtari et al. 2021</a>)</span>. Unlike trace plots, which display sample values ordered by iteration, rank plots transform the sampled values into ranks before visualization.</p>
-<p>Let see how it works: For each parameter, we pool all chains together and sort the draws from lowest to highest. The smallest value is assigned rank 1, the next rank 2, and so on, up to the total number of samples (equal to the number of chains multiplied by the number of draws per chain). This process converts parameter values into ranks. Next, we separate the ranks back into their original chains, collecting all ranks from the first chain, the second chain, and so on. If the MCMC sampling has no issues, the chains should be indistinguishable, and the ranks within each chain should follow a uniform distribution. In a well-mixed sampler, ranks should be evenly distributed among chains, with no chain favouring a specific range.</p>
-<p>To assess uniformity, one simple approach is to plot a histogram of the ranks. However, histogram results can be sensitive to bin choices. An alternative is to plot the empirical cumulative distribution function (CDF) of the ranks. This method avoids binning and does not requires any complex processing. Instead of using raw ranks (ranging from 1 to the total number of samples), we can use fractional ranks, which values range from 0 to 1. In the ideal case, the empirical CDF follows the standard uniform distribution—a diagonal line from (0,0) to (1,1), as shown in <a href="Prior_posterior_predictive_checks.html#fig-post_pred_uniform_cdf" class="quarto-xref">Figure&nbsp;<span>5.6</span></a>. Deviations from this line may indicate sampling issues.</p>
+<p>Let see how it works: For each parameter, we pool all chains together and sort the draws from lowest to highest. The smallest value is assigned rank 1, the next rank 2, and so on, up to the total number of samples (equal to the number of chains multiplied by the number of draws per chain). This process converts parameter values into ranks. Next, we separate the ranks back into their original chains, collecting all ranks from the first chain, the second chain, and so on. If the MCMC sampling has no issues, there is no reasons for one chain to systematically have higher or lower ranks than the others, hence the ranks should be uniformly distributed within each chain. <a href="#fig-rank_plot_steps" class="quarto-xref">Figure&nbsp;<span>4.5</span></a> shows an example for two chains.</p>
+<div id="fig-rank_plot_steps" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-rank_plot_steps-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<embed src="../home/osvaldo/proyectos/06_Tutoriales/BDA_packet/figs/rank_plot_steps.pdf" class="img-fluid">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-rank_plot_steps-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;4.5: Steps to create a rank plot
+</figcaption>
+</figure>
+</div>
+<p>To assess uniformity, one simple approach is to plot a histogram of the ranks. However, histogram results can be sensitive to bin choices. An alternative is to plot the empirical cumulative distribution function (CDF) of the ranks. This method avoids binning and does not requires any complex processing. Instead of using raw ranks (ranging from 1 to the total number of samples), we can use fractional ranks, which values range from 0 to 1. In the ideal case, the empirical CDF follows the standard uniform distribution, a diagonal line from (0,0) to (1,1), as shown in the top panel of <a href="Prior_posterior_predictive_checks.html#fig-post_pred_uniform_cdf" class="quarto-xref">Figure&nbsp;<span>5.6</span></a>. Large deviations from this line indicate sampling issues.</p>
 <div id="cell-fig-post_pred_uniform_cdf" class="cell" data-execution_count="7">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1"></a>pz.Uniform(<span class="dv">0</span>, <span class="dv">1</span>).plot_cdf(figsize<span class="op">=</span>(<span class="dv">6</span>, <span class="dv">4</span>))<span class="op">;</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<details class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1"></a>_, axes <span class="op">=</span> plt.subplots(<span class="dv">2</span>, <span class="dv">1</span>)</span>
+<span id="cb6-2"><a href="#cb6-2"></a>dist <span class="op">=</span> pz.Uniform(<span class="dv">0</span>, <span class="dv">1</span>)</span>
+<span id="cb6-3"><a href="#cb6-3"></a>dist.plot_cdf(ax<span class="op">=</span>axes[<span class="dv">0</span>], figsize<span class="op">=</span>(<span class="dv">6</span>, <span class="dv">4</span>), legend<span class="op">=</span><span class="va">False</span>, color<span class="op">=</span><span class="st">'k'</span>, linestyle<span class="op">=</span><span class="st">'--'</span>)<span class="op">;</span></span>
+<span id="cb6-4"><a href="#cb6-4"></a>u_sample <span class="op">=</span>dist.rvs((<span class="dv">2</span>, <span class="dv">2000</span>), random_state<span class="op">=</span>rng)</span>
+<span id="cb6-5"><a href="#cb6-5"></a><span class="co"># we use numpy to compute the ECDF</span></span>
+<span id="cb6-6"><a href="#cb6-6"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb6-7"><a href="#cb6-7"></a>ecdf_x <span class="op">=</span> np.sort(u_sample, axis<span class="op">=</span><span class="dv">1</span>)</span>
+<span id="cb6-8"><a href="#cb6-8"></a>ecdf_y <span class="op">=</span> np.arange(<span class="dv">1</span>, u_sample.shape[<span class="dv">1</span>]<span class="op">+</span><span class="dv">1</span>) <span class="op">/</span> u_sample.shape[<span class="dv">1</span>]</span>
+<span id="cb6-9"><a href="#cb6-9"></a></span>
+<span id="cb6-10"><a href="#cb6-10"></a><span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(ecdf_x.shape[<span class="dv">0</span>]):</span>
+<span id="cb6-11"><a href="#cb6-11"></a>    axes[<span class="dv">0</span>].plot(ecdf_x[i], ecdf_y, color<span class="op">=</span><span class="ss">f'C</span><span class="sc">{</span>i<span class="sc">}</span><span class="ss">'</span>)<span class="op">;</span></span>
+<span id="cb6-12"><a href="#cb6-12"></a>axes[<span class="dv">0</span>].<span class="bu">set</span>(xlabel<span class="op">=</span><span class="st">'x'</span>, ylabel<span class="op">=</span><span class="st">'CDF'</span>)</span>
+<span id="cb6-13"><a href="#cb6-13"></a></span>
+<span id="cb6-14"><a href="#cb6-14"></a><span class="co"># now plot the delta ecdf</span></span>
+<span id="cb6-15"><a href="#cb6-15"></a>delta_ecdf <span class="op">=</span> ecdf_y <span class="op">-</span> dist.cdf(ecdf_x)</span>
+<span id="cb6-16"><a href="#cb6-16"></a><span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(delta_ecdf.shape[<span class="dv">0</span>]):</span>
+<span id="cb6-17"><a href="#cb6-17"></a>    axes[<span class="dv">1</span>].plot(ecdf_x[i], delta_ecdf[i], color<span class="op">=</span><span class="ss">f'C</span><span class="sc">{</span>i<span class="sc">}</span><span class="ss">'</span>)</span>
+<span id="cb6-18"><a href="#cb6-18"></a>axes[<span class="dv">1</span>].<span class="bu">set</span>(xlabel<span class="op">=</span><span class="st">'x'</span>, ylabel<span class="op">=</span><span class="vs">r'</span><span class="dv">$\D</span><span class="vs">elta</span><span class="dv">$</span><span class="vs"> CDF'</span>)</span>
+<span id="cb6-19"><a href="#cb6-19"></a>axes[<span class="dv">1</span>].axhline(<span class="dv">0</span>, color<span class="op">=</span><span class="st">'k'</span>, linestyle<span class="op">=</span><span class="st">'--'</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
 <div class="cell-output cell-output-display">
 <div id="fig-post_pred_uniform_cdf" class="quarto-float quarto-figure quarto-figure-center anchored">
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-post_pred_uniform_cdf-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-<img src="MCMC_diagnostics_files/figure-html/fig-post_pred_uniform_cdf-output-1.png" width="665" height="268" class="figure-img">
+<img src="MCMC_diagnostics_files/figure-html/fig-post_pred_uniform_cdf-output-1.png" width="458" height="383" class="figure-img">
 </div>
 <figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-post_pred_uniform_cdf-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Figure&nbsp;4.5: The CDF of the standard Uniform distribution.
+Figure&nbsp;4.6: The CDF, ECDF and delta ECDF of the standard Uniform distribution.
 </figcaption>
 </figure>
 </div>
 </div>
 </div>
-<p>The disadvantage of such visualization is that all the “action” is close to the diagonal line and most of the figure is just blank space, specially as the MCMC sample size increase. A simple trick to improve the <em>data-ink</em> ratio is to plot the <span class="math inline">\(\Delta\)</span>-ECDF, i.e.&nbsp;(observed ECDF - expected ECDF). Then a uniform distribution is a flat line that goes from (0,0) to (1, 0).</p>
-<p>The following figures shows fractional rank plots for <code>good_sample</code>, <code>bad_sample_0</code> and <code>bad_sample_1</code>.</p>
+<p>The disadvantage of such visualization is that all the “action” is close to the diagonal line and most of the figure is just blank space, specially as the MCMC sample size increase. A simple trick to improve the <em>data-ink</em> ratio is to plot the <span class="math inline">\(\Delta\)</span>-ECDF, i.e.&nbsp;(observed ECDF - expected ECDF). Then a uniform distribution is a flat line that goes from (0,0) to (1, 0) as show in the bottom panel of <a href="Prior_posterior_predictive_checks.html#fig-post_pred_uniform_cdf" class="quarto-xref">Figure&nbsp;<span>5.6</span></a>.</p>
+<p>Figures <a href="#fig-rank_plot_good" class="quarto-xref">Figure&nbsp;<span>4.7</span></a> shows fractional rank plots for <code>good_sample</code>, <code>bad_sample_0</code> and <code>bad_sample_1</code>. The plots report p-values. Small p-values indicate evidence against uniformity, if the p-value is smaller than the chosen <span class="math inline">\(\alpha\)</span> threshold (0.01), then we will also the points contributing most to the evidence against uniformity highlighted as black dots. These points are computed using Shapley values, which measure the contribution of an individual observation to the overall test statistic, accounting for the contributions of all other observations.</p>
 <div id="cell-fig-rank_plot_good" class="cell" data-execution_count="8">
 <details class="code-fold">
 <summary>Code</summary>
@@ -828,17 +1425,17 @@ Figure&nbsp;4.5: The CDF of the standard Uniform distribution.
 <img src="MCMC_diagnostics_files/figure-html/fig-rank_plot_good-output-1.png" width="458" height="209" class="figure-img">
 </div>
 <figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-rank_plot_good-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Figure&nbsp;4.6: Rank plot for <code>good_sample</code>
+Figure&nbsp;4.7: Rank plot for <code>good_sample</code>
 </figcaption>
 </figure>
 </div>
 </div>
 </div>
-<p>For <code>good_sample</code> we can see that ranks looks relative flat and deviations are within the envelope. In sharp contrast <code>bad_sample_0</code> looks awful, deviations are very large as chains belong to different distributions. The envelopes computation does not take into account autocorrelation, so it is recommend to thin the draws as discussed in <a href="#sec-thinning" class="quarto-xref"><span>Section 4.4.3</span></a>. <code>plot_rank</code> does this automatically. To disable thinning we can do <code>az.plot_rank(., thin=False)</code>, as we did for <a href="#fig-rank_plot_bad_sample_0" class="quarto-xref">Figure&nbsp;<span>4.7</span></a>.</p>
+<p>For <code>good_sample</code> we can see that ranks looks relative flat, the p-value helps to confirm uniformity it is higher than the 0.01 threshold. In sharp contrast <code>bad_sample_0</code> does not look uniform at all, two chains show large deviations, addtionally we now see that the p-value is very small (rounded to 0 in the plot) and the are some black dots indicates regions of the ECDF that deviate significantly from the expected uniform distribution.</p>
 <div id="cell-fig-rank_plot_bad_sample_0" class="cell" data-execution_count="9">
 <details class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1"></a>az.plot_rank(sample, var_names<span class="op">=</span>[<span class="st">"bad_sample_0"</span>], thin<span class="op">=</span><span class="va">False</span>)<span class="op">;</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1"></a>az.plot_rank(sample, var_names<span class="op">=</span>[<span class="st">"bad_sample_0"</span>])<span class="op">;</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-display">
 <div id="fig-rank_plot_bad_sample_0" class="quarto-float quarto-figure quarto-figure-center anchored">
@@ -847,13 +1444,13 @@ Figure&nbsp;4.6: Rank plot for <code>good_sample</code>
 <img src="MCMC_diagnostics_files/figure-html/fig-rank_plot_bad_sample_0-output-1.png" width="458" height="209" class="figure-img">
 </div>
 <figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-rank_plot_bad_sample_0-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Figure&nbsp;4.7: Rank plot for <code>bad_sample_0</code>
+Figure&nbsp;4.8: Rank plot for <code>bad_sample_0</code>
 </figcaption>
 </figure>
 </div>
 </div>
 </div>
-<p>Finally, <code>bad_sample_1</code> also shows problems, see how chain 0 (blue) get out of the envelope. Notice also how the envelope and lines looks very “squared-shaped” compared with those from <a href="#fig-rank_plot_good" class="quarto-xref">Figure&nbsp;<span>4.6</span></a>. This is indicating a relatively low ESS (high thinning). This is a consequence of the chain 0 (blue) being stuck in some regions as shown in <a href="#fig-traceplot_bad_sample_1" class="quarto-xref">Figure&nbsp;<span>4.4</span></a>.</p>
+<p>Finally, <code>bad_sample_1</code> also shows problems, see how chain 0 (blue) deviates from the expected uniform distribution, we also get black dots indicating problematic regions and a low p-value.</p>
 <div id="cell-fig-rank_plot_bad_sample_1" class="cell" data-execution_count="10">
 <details class="code-fold">
 <summary>Code</summary>
@@ -866,14 +1463,14 @@ Figure&nbsp;4.7: Rank plot for <code>bad_sample_0</code>
 <img src="MCMC_diagnostics_files/figure-html/fig-rank_plot_bad_sample_1-output-1.png" width="458" height="209" class="figure-img">
 </div>
 <figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-rank_plot_bad_sample_1-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Figure&nbsp;4.8: Rank plot for <code>bad_sample_1</code>
+Figure&nbsp;4.9: Rank plot for <code>bad_sample_1</code>
 </figcaption>
 </figure>
 </div>
 </div>
 </div>
 <p>Rank plots provide a more reliable way to diagnose MCMC sampling issues compared to trace plots. While trace plots can reveal mixing problems, they often become cluttered, making it difficult to identify subtle issues like chains exploring different regions unevenly. In contrast, rank plots summarize sampling behaviour more effectively by checking for uniformity across chains, helping to detect biases, poor mixing, or convergence issues in a more interpretable way. This makes them a powerful method for visually assessing MCMC performance.</p>
-<p>Finally, we want to mention that we can use <span class="math inline">\(\Delta\)</span>-ECDF plots to visually inspect any quantity that is expected to be uniformly distributed, not just the ranks. For example, in <a href="Prior_posterior_predictive_checks.html" class="quarto-xref"><span>Chapter 5</span></a> we use them to compare the posterior predictive distribution to the observed data (see <a href="Prior_posterior_predictive_checks.html#fig-post_ppc_pit_ecdf_alt_0" class="quarto-xref">Figure&nbsp;<span>5.8</span></a> and <span class="quarto-unresolved-ref">?fig-post_ppc_pit_ecdf_alt_1</span>).</p>
+<p>Finally, we want to mention that we can use <span class="math inline">\(\Delta\)</span>-ECDF plots to visually inspect any quantity that is expected to be uniformly distributed, not just the ranks. For example, in <a href="Prior_posterior_predictive_checks.html" class="quarto-xref"><span>Chapter 5</span></a> we use them to compare the posterior predictive distribution to the observed data (see <a href="Prior_posterior_predictive_checks.html#fig-post_ppc_pit_ecdf_alt_0" class="quarto-xref">Figure&nbsp;<span>5.8</span></a> and <a href="Prior_posterior_predictive_checks.html#fig-post_ppc_pit_coverage" class="quarto-xref">Figure&nbsp;<span>5.9</span></a>).</p>
 </section>
 <section id="hat-r-r-hat" class="level2" data-number="4.4">
 <h2 data-number="4.4" class="anchored" data-anchor-id="hat-r-r-hat"><span class="header-section-number">4.4</span> <span class="math inline">\(\hat R\)</span> (R-hat)</h2>
@@ -881,7 +1478,7 @@ Figure&nbsp;4.8: Rank plot for <code>bad_sample_1</code>
 <p><span class="math inline">\(\hat R\)</span> is a numerical diagnostic that answers the question Did the chains mix properly? But I also like to think of it as the score assigned by a jury in a trace (or rank) plot contest. The central idea is to compare the variance between chains with the variance within each chain. The version implemented in ArviZ and described in <span class="citation" data-cites="vehtari_2021">Vehtari et al. (<a href="References.html#ref-vehtari_2021" role="doc-biblioref">2021</a>)</span> does several other things under the hood, but the main idea is the same.</p>
 <p>Ideally, we should get <span class="math inline">\(\hat R = 1\)</span>, in practice <span class="math inline">\(\hat R \lessapprox 1.01\)</span> are considered safe and in the first modeling phases, even higher values like <span class="math inline">\(\hat R \approx 1.1\)</span> may be fine.</p>
 <p>Using ArviZ we can get the <span class="math inline">\(\hat R\)</span> with <code>az.rhat(⋅)</code>, <code>az.summary(⋅)</code> and <code>az.plot_forest(⋅, r_hat=True)</code></p>
-<div id="a30c24e8" class="cell" data-execution_count="11">
+<div id="c5c855bb" class="cell" data-execution_count="11">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1"></a>az.rhat(sample)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="11">
 <div><svg style="position: absolute; width: 0; height: 0; overflow: hidden">
@@ -1430,13 +2027,13 @@ dl.xr-attrs {
 Dimensions:       ()
 Data variables:
     good_sample   float64 8B 1.0
-    bad_sample_0  float64 8B 3.238
-    bad_sample_1  float64 8B 1.02</pre><div class="xr-wrap" style="display:none"><div class="xr-header"><div class="xr-obj-type">xarray.Dataset</div></div><ul class="xr-sections"><li class="xr-section-item"><input id="section-86178058-df30-4858-8468-e801388fcfa6" class="xr-section-summary-in" type="checkbox" disabled=""><label for="section-86178058-df30-4858-8468-e801388fcfa6" class="xr-section-summary">Dimensions:</label><div class="xr-section-inline-details"></div></li><li class="xr-section-item"><input id="section-422e6b02-e22f-47fd-9902-f7452f863aac" class="xr-section-summary-in" type="checkbox" checked=""><label for="section-422e6b02-e22f-47fd-9902-f7452f863aac" class="xr-section-summary" title="Expand/collapse section">Data variables: <span>(3)</span></label><div class="xr-section-inline-details"></div><div class="xr-section-details"><ul class="xr-var-list"><li class="xr-var-item"><div class="xr-var-name"><span>good_sample</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">1.0</div><input id="attrs-fca535c9-9b28-4f3b-8073-2741a155fd63" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-fca535c9-9b28-4f3b-8073-2741a155fd63" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-fe2798cd-b7bc-4b86-a481-8d4b180b20ea" class="xr-var-data-in" type="checkbox"><label for="data-fe2798cd-b7bc-4b86-a481-8d4b180b20ea" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(1.00030008)</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_0</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">3.238</div><input id="attrs-6631b083-bac9-4ddb-8109-a3a712e93cab" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-6631b083-bac9-4ddb-8109-a3a712e93cab" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-2eafa594-4737-4f63-9f3f-bc3fed2fa353" class="xr-var-data-in" type="checkbox"><label for="data-2eafa594-4737-4f63-9f3f-bc3fed2fa353" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(3.23771295)</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_1</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">1.02</div><input id="attrs-c54e82fe-5fd3-4401-9cc7-03557b16a2bd" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-c54e82fe-5fd3-4401-9cc7-03557b16a2bd" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-28402568-63b2-4abc-9bc8-0ca87d79dcda" class="xr-var-data-in" type="checkbox"><label for="data-28402568-63b2-4abc-9bc8-0ca87d79dcda" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(1.02046142)</pre></div></li></ul></div></li></ul></div></div>
+    bad_sample_0  float64 8B 1.08
+    bad_sample_1  float64 8B 1.02</pre><div class="xr-wrap" style="display:none"><div class="xr-header"><div class="xr-obj-type">xarray.Dataset</div></div><ul class="xr-sections"><li class="xr-section-item"><input id="section-dc5699ec-aa59-48fe-88c2-0cb09d9bfd2f" class="xr-section-summary-in" type="checkbox" disabled=""><label for="section-dc5699ec-aa59-48fe-88c2-0cb09d9bfd2f" class="xr-section-summary">Dimensions:</label><div class="xr-section-inline-details"></div></li><li class="xr-section-item"><input id="section-3d33dfcc-202d-4ed0-8c3b-ae87ca9182c1" class="xr-section-summary-in" type="checkbox" checked=""><label for="section-3d33dfcc-202d-4ed0-8c3b-ae87ca9182c1" class="xr-section-summary" title="Expand/collapse section">Data variables: <span>(3)</span></label><div class="xr-section-inline-details"></div><div class="xr-section-details"><ul class="xr-var-list"><li class="xr-var-item"><div class="xr-var-name"><span>good_sample</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">1.0</div><input id="attrs-7074ec6a-669b-42ec-8dcb-10a0240a2e3d" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-7074ec6a-669b-42ec-8dcb-10a0240a2e3d" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-d83984d4-7ce4-464e-a488-7363dcd7a6da" class="xr-var-data-in" type="checkbox"><label for="data-d83984d4-7ce4-464e-a488-7363dcd7a6da" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(1.00030008)</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_0</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">1.08</div><input id="attrs-09cbc14b-7736-4f7e-b33f-01da1df020c5" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-09cbc14b-7736-4f7e-b33f-01da1df020c5" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-491aec63-f889-43dd-b567-c0741d0b477e" class="xr-var-data-in" type="checkbox"><label for="data-491aec63-f889-43dd-b567-c0741d0b477e" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(1.07998094)</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_1</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">1.02</div><input id="attrs-cad40e29-0420-4f1c-afc0-84a6dd2abedc" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-cad40e29-0420-4f1c-afc0-84a6dd2abedc" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-2fa640fc-e027-44cf-8eff-005074f77c4a" class="xr-var-data-in" type="checkbox"><label for="data-2fa640fc-e027-44cf-8eff-005074f77c4a" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(1.02046142)</pre></div></li></ul></div></li></ul></div></div>
 </div>
 </div>
 <section id="effective-sample-size-ess" class="level3" data-number="4.4.1">
 <h3 data-number="4.4.1" class="anchored" data-anchor-id="effective-sample-size-ess"><span class="header-section-number">4.4.1</span> Effective Sample Size (ESS)</h3>
-<p>Since the samples of an MCMC are (auto)correlated, the amount of “useful” information is less than a sample of the same size but iid. <a href="#fig-ess_experiment" class="quarto-xref">Figure&nbsp;<span>4.9</span></a> can help us develop intuition. In this figure, we analyze the error incurred while computing an estimate (such as the mean) from samples of different size, considering varying degrees of autocorrelation. The results represent averages from 1000 repetitions.</p>
+<p>Since the samples of an MCMC are (auto)correlated, the amount of “useful” information is less than a sample of the same size but iid. <a href="#fig-ess_experiment" class="quarto-xref">Figure&nbsp;<span>4.10</span></a> can help us develop intuition. In this figure, we analyze the error incurred while computing an estimate (such as the mean) from samples of different size, considering varying degrees of autocorrelation. The results represent averages from 1000 repetitions.</p>
 <p>We can see that the error goes down as the sample size increases and we can also see that the lower the autocorrelation the smaller the sample size to achieve an estimate with a given error. In other words the higher the autocorrelation the larger the number of sample we will need to achieve the a given precision.</p>
 <div id="cell-fig-ess_experiment" class="cell" data-execution_count="12">
 <details class="code-fold">
@@ -1513,13 +2110,13 @@ Data variables:
 <img src="MCMC_diagnostics_files/figure-html/fig-ess_experiment-output-1.png" width="906" height="308" class="figure-img">
 </div>
 <figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-ess_experiment-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Figure&nbsp;4.9: Average error as a function of the sample size for different autocorrelation values.
+Figure&nbsp;4.10: Average error as a function of the sample size for different autocorrelation values.
 </figcaption>
 </figure>
 </div>
 </div>
 </div>
-<p>As for MCMC samples, the sample size can be misleading, we instead estimate the <strong>effective sample size</strong> (ESS) <span class="citation" data-cites="vehtari_2021">(<a href="References.html#ref-vehtari_2021" role="doc-biblioref">Vehtari et al. 2021</a>)</span>, that is, the size of a sample with the equivalent amount of information but without autocorrelation. <a href="#fig-ess_vs_ss" class="quarto-xref">Figure&nbsp;<span>4.10</span></a> shows how when the sample size increases the ESS tends to increase too, and more importantly, it shows that the slope is higher for lower autocorrelation values.</p>
+<p>As for MCMC samples, the sample size can be misleading, we instead estimate the <strong>effective sample size</strong> (ESS) <span class="citation" data-cites="vehtari_2021">(<a href="References.html#ref-vehtari_2021" role="doc-biblioref">Vehtari et al. 2021</a>)</span>, that is, the size of a sample with the equivalent amount of information but without autocorrelation. <a href="#fig-ess_vs_ss" class="quarto-xref">Figure&nbsp;<span>4.11</span></a> shows how when the sample size increases the ESS tends to increase too, and more importantly, it shows that the slope is higher for lower autocorrelation values.</p>
 <div id="cell-fig-ess_vs_ss" class="cell" data-execution_count="13">
 <details class="code-fold">
 <summary>Show the code for more details</summary>
@@ -1570,14 +2167,14 @@ Figure&nbsp;4.9: Average error as a function of the sample size for different au
 <img src="MCMC_diagnostics_files/figure-html/fig-ess_vs_ss-output-1.png" width="906" height="308" class="figure-img">
 </div>
 <figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-ess_vs_ss-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Figure&nbsp;4.10: Effective sample size as a function of the sample size for different autocorrelation values.
+Figure&nbsp;4.11: Effective sample size as a function of the sample size for different autocorrelation values.
 </figcaption>
 </figure>
 </div>
 </div>
 </div>
 <p>With ArviZ we can get <code>az.ess(⋅)</code>, <code>az.summary(⋅)</code> and <code>az.plot_forest(⋅, ess=True)</code></p>
-<div id="85ca475a" class="cell" data-execution_count="14">
+<div id="f5835aa1" class="cell" data-execution_count="14">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1"></a>az.ess(sample)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="14">
 <div><svg style="position: absolute; width: 0; height: 0; overflow: hidden">
@@ -2126,8 +2723,8 @@ dl.xr-attrs {
 Dimensions:       ()
 Data variables:
     good_sample   float64 8B 4.184e+03
-    bad_sample_0  float64 8B 4.465
-    bad_sample_1  float64 8B 317.2</pre><div class="xr-wrap" style="display:none"><div class="xr-header"><div class="xr-obj-type">xarray.Dataset</div></div><ul class="xr-sections"><li class="xr-section-item"><input id="section-f526332e-dbf8-4ec5-8cd9-dd6176d1cbf1" class="xr-section-summary-in" type="checkbox" disabled=""><label for="section-f526332e-dbf8-4ec5-8cd9-dd6176d1cbf1" class="xr-section-summary">Dimensions:</label><div class="xr-section-inline-details"></div></li><li class="xr-section-item"><input id="section-530783d0-4742-4502-bdb3-9a9c5bae4e6f" class="xr-section-summary-in" type="checkbox" checked=""><label for="section-530783d0-4742-4502-bdb3-9a9c5bae4e6f" class="xr-section-summary" title="Expand/collapse section">Data variables: <span>(3)</span></label><div class="xr-section-inline-details"></div><div class="xr-section-details"><ul class="xr-var-list"><li class="xr-var-item"><div class="xr-var-name"><span>good_sample</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">4.184e+03</div><input id="attrs-834d4091-c407-4811-9c78-38c1779d4cd3" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-834d4091-c407-4811-9c78-38c1779d4cd3" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-5860069f-9a93-49b4-8f1d-d664b48d25cf" class="xr-var-data-in" type="checkbox"><label for="data-5860069f-9a93-49b4-8f1d-d664b48d25cf" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(4184.08315356)</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_0</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">4.465</div><input id="attrs-04663b4d-6b24-4894-94c7-4b590805cc31" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-04663b4d-6b24-4894-94c7-4b590805cc31" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-b9587d75-dfc1-41ff-9185-424aae96cefc" class="xr-var-data-in" type="checkbox"><label for="data-b9587d75-dfc1-41ff-9185-424aae96cefc" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(4.46475517)</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_1</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">317.2</div><input id="attrs-cbdb9b15-9df4-4f27-a111-fe8548c58f00" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-cbdb9b15-9df4-4f27-a111-fe8548c58f00" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-5ee6cd97-a485-46f4-87de-37c87aa646ee" class="xr-var-data-in" type="checkbox"><label for="data-5ee6cd97-a485-46f4-87de-37c87aa646ee" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(317.18292127)</pre></div></li></ul></div></li></ul></div></div>
+    bad_sample_0  float64 8B 34.28
+    bad_sample_1  float64 8B 317.2</pre><div class="xr-wrap" style="display:none"><div class="xr-header"><div class="xr-obj-type">xarray.Dataset</div></div><ul class="xr-sections"><li class="xr-section-item"><input id="section-87f8f932-292a-43d6-ac94-60177d6f8138" class="xr-section-summary-in" type="checkbox" disabled=""><label for="section-87f8f932-292a-43d6-ac94-60177d6f8138" class="xr-section-summary">Dimensions:</label><div class="xr-section-inline-details"></div></li><li class="xr-section-item"><input id="section-5c62b808-d5e1-452a-a9d5-a7c1410487e7" class="xr-section-summary-in" type="checkbox" checked=""><label for="section-5c62b808-d5e1-452a-a9d5-a7c1410487e7" class="xr-section-summary" title="Expand/collapse section">Data variables: <span>(3)</span></label><div class="xr-section-inline-details"></div><div class="xr-section-details"><ul class="xr-var-list"><li class="xr-var-item"><div class="xr-var-name"><span>good_sample</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">4.184e+03</div><input id="attrs-005a411c-d971-4c00-9c31-43e340c64854" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-005a411c-d971-4c00-9c31-43e340c64854" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-690e7932-5ce1-4cc6-85a8-acfc157a3514" class="xr-var-data-in" type="checkbox"><label for="data-690e7932-5ce1-4cc6-85a8-acfc157a3514" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(4184.08315356)</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_0</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">34.28</div><input id="attrs-c4999291-e1d4-48a6-b52e-c7f19d6904f5" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-c4999291-e1d4-48a6-b52e-c7f19d6904f5" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-9ebc52a7-1974-48af-8a04-7d7d62ec721b" class="xr-var-data-in" type="checkbox"><label for="data-9ebc52a7-1974-48af-8a04-7d7d62ec721b" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(34.27607469)</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_1</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">317.2</div><input id="attrs-86d46301-ca47-4df5-941e-5712f0a4c449" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-86d46301-ca47-4df5-941e-5712f0a4c449" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-c4322dbe-e1f7-4848-98e2-bb9c9a8dbd3b" class="xr-var-data-in" type="checkbox"><label for="data-c4322dbe-e1f7-4848-98e2-bb9c9a8dbd3b" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(317.18292127)</pre></div></li></ul></div></li></ul></div></div>
 </div>
 </div>
 <p>One way to use the ESS is as a minimum requirement for trustworthy MCMC samples. It is recommended the ESS to be larger than 100 per chain. That is, for 4 chains we want a minimum of 400 effective samples.</p>
@@ -2145,7 +2742,7 @@ Note
 </div>
 </div>
 <p>We see that <code>az.summary(⋅)</code> returns two ESS values, <code>ess_bulk</code> and <code>ess_tail</code>. This is because different regions of the parameter space may have different ESS values since not all regions are sampled with the same efficiency. Intuitively, one may think that when sampling a distribution like a Gaussian it is easier to obtain better sample quality around the mean than around the tails, simply because we have more samples from that region. For some models, it could be the other way around, but the take-home message remains, not all regions are necessarily sampled with the same efficiency</p>
-<div id="9e93c159" class="cell" data-execution_count="15">
+<div id="4e6d6d5d" class="cell" data-execution_count="15">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1"></a>az.summary(sample, kind<span class="op">=</span><span class="st">"diagnostics"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="15">
 <table class="dataframe caption-top table table-sm table-striped small" data-border="1">
@@ -2170,11 +2767,11 @@ Note
 </tr>
 <tr class="even">
 <th data-quarto-table-cell-role="th">bad_sample_0</th>
-<td>4</td>
-<td>4</td>
-<td>3.24</td>
-<td>0.13</td>
-<td>0.1</td>
+<td>34</td>
+<td>326</td>
+<td>1.08</td>
+<td>0.18</td>
+<td>0.015</td>
 </tr>
 <tr class="odd">
 <th data-quarto-table-cell-role="th">bad_sample_1</th>
@@ -2188,9 +2785,9 @@ Note
 </table>
 </div>
 </div>
-<p>If we are going to use the MCMC samples to calculate central values such as means or medians then we have to make sure that the <code>ess_bulk</code> is sufficiently large, however, if we want to calculate intervals such as an HDI 94% we have to make sure that <code>ess_tail</code> be appropriate.</p>
+<p>If we are going to use the MCMC samples to calculate central values such as means or medians then we have to make sure that the <code>ess_bulk</code> is sufficiently large, however, if we want to calculate intervals such as an HDI 89% we have to make sure that <code>ess_tail</code> be appropriate.</p>
 <p>ArviZ offers several functions linked to the ESS. For example, if we want to evaluate the performance of the sampler for several regions at the same time we can use <code>az.plot_ess</code>.</p>
-<div id="845b6dc5" class="cell" data-execution_count="16">
+<div id="915c4318" class="cell" data-execution_count="16">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1"></a>az.plot_ess(</span>
 <span id="cb15-2"><a href="#cb15-2"></a>    sample,</span>
 <span id="cb15-3"><a href="#cb15-3"></a>    col_wrap<span class="op">=</span><span class="dv">1</span>,</span>
@@ -2204,7 +2801,7 @@ Note
 </div>
 </div>
 <p>A simple way to increase the ESS is to increase the number of samples, but it could be the case that the ESS grows very slowly with the number of samples, so even if we increased the number of samples 10 times we could still be very far from our target value. One way to estimate “how many more samples do we need” is to use <code>az.plot_ess_evolution(.)</code>. This graph shows us how the ESS changed with each iteration, which allows us to make predictions.</p>
-<p>From <a href="#fig-ess_evolution" class="quarto-xref">Figure&nbsp;<span>4.11</span></a> we can see that the ESS grows linearly with the number of samples for <code>good_sample</code>, and it does not grow at all for <code>bad_sample_0</code>. In the latter case, this is an indication that there is virtually no hope of improving the ESS simply by increasing the number of draws.</p>
+<p>From <a href="#fig-ess_evolution" class="quarto-xref">Figure&nbsp;<span>4.12</span></a> we can see that the ESS grows linearly with the number of samples for <code>good_sample</code>. This indicates that increasing the number of samples will effectively improve the ESS for this parameter. In contrast, it does not grow for <code>bad_sample_0</code>. This means that there is virtually no hope of improving the ESS simply by increasing the number of draws.</p>
 <div id="cell-fig-ess_evolution" class="cell" data-execution_count="17">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb16-1"><a href="#cb16-1"></a>az.plot_ess_evolution(</span>
 <span id="cb16-2"><a href="#cb16-2"></a>    sample,</span>
@@ -2218,7 +2815,7 @@ Note
 <img src="MCMC_diagnostics_files/figure-html/fig-ess_evolution-output-1.png" width="458" height="322" class="figure-img">
 </div>
 <figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-ess_evolution-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Figure&nbsp;4.11: ESS evolution plot for <code>good_sample</code> and <code>bad_sample_0</code>.
+Figure&nbsp;4.12: ESS evolution plot for <code>good_sample</code> and <code>bad_sample_0</code>.
 </figcaption>
 </figure>
 </div>
@@ -2229,7 +2826,7 @@ Figure&nbsp;4.11: ESS evolution plot for <code>good_sample</code> and <code>bad_
 <h3 data-number="4.4.2" class="anchored" data-anchor-id="monte-carlo-standard-error-mcse"><span class="header-section-number">4.4.2</span> Monte Carlo standard error (MCSE)</h3>
 <p>An advantage of the ESS is that it is scale-free, it does not matter if one parameter varies between 0.1 and 0.2 and another between -2000 and 0, an ESS of 400 has the same meaning for both parameters. In models with many parameters, we can quickly identify which parameters are most problematic. However, when reporting results it is not very informative to know whether the ESS was 1372 or 1501. Instead, we would like to know the order of the errors we are making when approximating the posterior. This information is given by the <strong>Monte Carlo standard error</strong> (MCSE). Like the ESS, the MCSE takes into account the autocorrelation of the samples. This error should be below the desired precision in our results. That is, if for a parameter the MCSE is 0.1, it does not make sense to report that the mean of that parameter is 3.15. Since the correct value could easily be between 3.4 and 2.8.</p>
 <p>With ArviZ we can get the MCSE with <code>az.mcse(⋅)</code> or <code>az.summary(⋅)</code>.</p>
-<div id="146acd35" class="cell" data-execution_count="18">
+<div id="f1468818" class="cell" data-execution_count="18">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb17-1"><a href="#cb17-1"></a>az.mcse(sample)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="18">
 <div><svg style="position: absolute; width: 0; height: 0; overflow: hidden">
@@ -2778,21 +3375,17 @@ dl.xr-attrs {
 Dimensions:       ()
 Data variables:
     good_sample   float64 8B 0.004348
-    bad_sample_0  float64 8B 0.1339
-    bad_sample_1  float64 8B 0.01921</pre><div class="xr-wrap" style="display:none"><div class="xr-header"><div class="xr-obj-type">xarray.Dataset</div></div><ul class="xr-sections"><li class="xr-section-item"><input id="section-276c9e3d-34c8-40de-bd31-ab1cb249bb25" class="xr-section-summary-in" type="checkbox" disabled=""><label for="section-276c9e3d-34c8-40de-bd31-ab1cb249bb25" class="xr-section-summary">Dimensions:</label><div class="xr-section-inline-details"></div></li><li class="xr-section-item"><input id="section-fc960fc4-9b6c-4df6-9689-90f09459c4d9" class="xr-section-summary-in" type="checkbox" checked=""><label for="section-fc960fc4-9b6c-4df6-9689-90f09459c4d9" class="xr-section-summary" title="Expand/collapse section">Data variables: <span>(3)</span></label><div class="xr-section-inline-details"></div><div class="xr-section-details"><ul class="xr-var-list"><li class="xr-var-item"><div class="xr-var-name"><span>good_sample</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">0.004348</div><input id="attrs-d15812f3-d70b-4c27-bf77-e2c394c13c9b" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-d15812f3-d70b-4c27-bf77-e2c394c13c9b" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-7b70fb7e-11c3-4f00-8505-55ceca1bbeed" class="xr-var-data-in" type="checkbox"><label for="data-7b70fb7e-11c3-4f00-8505-55ceca1bbeed" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(0.00434842)</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_0</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">0.1339</div><input id="attrs-1588c9fa-9367-495c-b20e-cad16bb8156c" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-1588c9fa-9367-495c-b20e-cad16bb8156c" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-e2f31cf4-6808-4bca-a226-8e29e8be4517" class="xr-var-data-in" type="checkbox"><label for="data-e2f31cf4-6808-4bca-a226-8e29e8be4517" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(0.13389772)</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_1</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">0.01921</div><input id="attrs-322b3939-a1e5-43c2-b467-2f2a736b412c" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-322b3939-a1e5-43c2-b467-2f2a736b412c" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-de0ccd0d-07c9-471a-a046-a746df113b49" class="xr-var-data-in" type="checkbox"><label for="data-de0ccd0d-07c9-471a-a046-a746df113b49" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(0.01920924)</pre></div></li></ul></div></li></ul></div></div>
+    bad_sample_0  float64 8B 0.1826
+    bad_sample_1  float64 8B 0.01921</pre><div class="xr-wrap" style="display:none"><div class="xr-header"><div class="xr-obj-type">xarray.Dataset</div></div><ul class="xr-sections"><li class="xr-section-item"><input id="section-37f1fd72-e054-4316-851d-dbebbfe5269a" class="xr-section-summary-in" type="checkbox" disabled=""><label for="section-37f1fd72-e054-4316-851d-dbebbfe5269a" class="xr-section-summary">Dimensions:</label><div class="xr-section-inline-details"></div></li><li class="xr-section-item"><input id="section-eca8ea59-daec-4646-9995-20a41745ce0c" class="xr-section-summary-in" type="checkbox" checked=""><label for="section-eca8ea59-daec-4646-9995-20a41745ce0c" class="xr-section-summary" title="Expand/collapse section">Data variables: <span>(3)</span></label><div class="xr-section-inline-details"></div><div class="xr-section-details"><ul class="xr-var-list"><li class="xr-var-item"><div class="xr-var-name"><span>good_sample</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">0.004348</div><input id="attrs-2cf68c64-4192-4b12-9f24-254b9262656f" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-2cf68c64-4192-4b12-9f24-254b9262656f" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-6ccb6353-a87f-4f2f-bb54-0278e6c2f5c2" class="xr-var-data-in" type="checkbox"><label for="data-6ccb6353-a87f-4f2f-bb54-0278e6c2f5c2" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(0.00434842)</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_0</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">0.1826</div><input id="attrs-6fb2d138-33cf-4888-a5e2-2cbacac1c25a" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-6fb2d138-33cf-4888-a5e2-2cbacac1c25a" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-95cbce23-1019-4283-a671-a95c1a645a5e" class="xr-var-data-in" type="checkbox"><label for="data-95cbce23-1019-4283-a671-a95c1a645a5e" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(0.18263783)</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_1</span></div><div class="xr-var-dims">()</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">0.01921</div><input id="attrs-7842b552-f587-4cb9-953b-fd8ecae1eb3c" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-7842b552-f587-4cb9-953b-fd8ecae1eb3c" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-3efe6649-c605-4d0b-bdc1-76b199229453" class="xr-var-data-in" type="checkbox"><label for="data-3efe6649-c605-4d0b-bdc1-76b199229453" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array(0.01920924)</pre></div></li></ul></div></li></ul></div></div>
 </div>
 </div>
 </section>
 <section id="sec-thinning" class="level3" data-number="4.4.3">
 <h3 data-number="4.4.3" class="anchored" data-anchor-id="sec-thinning"><span class="header-section-number">4.4.3</span> Thinning</h3>
-<p>One way to reduce autocorrelation in an MCMC chain is through thinning, where we retain only every <span class="math inline">\(n\)</span>-th sample. While this method is straightforward, it has the drawback of discarding useful information. Research generally suggests that it’s better to keep all the samples when calculating estimates <span class="citation" data-cites="maceachern_1994 link_2011">(<a href="References.html#ref-maceachern_1994" role="doc-biblioref">MacEachern and Berliner 1994</a>; <a href="References.html#ref-link_2011" role="doc-biblioref">Link and Eaton 2012</a>)</span>. Provided the variance is finite, the central limit theorem applies even to correlated samples. Then if higher accuracy is needed, it’s more effective to increase the number of draws rather than to perform thinning. Still, there are situations where thinning might be useful, such as:</p>
-<ul>
-<li>Reducing the size of stored data, which is especially important when dealing with a large number of models or when the postprocessing of the samples is expensive, for instance when we need to run expensive computations on every draw.</li>
-<li>Addressing bias in extreme ordered statistics, which may affect diagnostics like rank-plots (see <a href="#sec-rank-plots" class="quarto-xref"><span>Section 4.3</span></a>) and uniformity tests typically done for posterior predictive checks, as shown in <a href="Prior_posterior_predictive_checks.html#fig-post_pred" class="quarto-xref">Figure&nbsp;<span>5.4</span></a> and <a href="Model_comparison.html#fig-loo_pit" class="quarto-xref">Figure&nbsp;<span>7.2</span></a> or as part of <a href="https://github.com/arviz-devs/simulation_based_calibration">Simulation Based Calibration</a> <span class="citation" data-cites="talts_2020">(<a href="References.html#ref-talts_2020" role="doc-biblioref">Talts et al. 2020</a>)</span>.</li>
-</ul>
+<p>One way to reduce autocorrelation in an MCMC chain is through thinning, where we retain only every <span class="math inline">\(n\)</span>-th sample. While this method is straightforward, it has the drawback of discarding useful information. Research generally suggests that it’s better to keep all the samples when calculating estimates <span class="citation" data-cites="maceachern_1994 link_2011">(<a href="References.html#ref-maceachern_1994" role="doc-biblioref">MacEachern and Berliner 1994</a>; <a href="References.html#ref-link_2011" role="doc-biblioref">Link and Eaton 2012</a>)</span>. Provided the variance is finite, the central limit theorem applies even to correlated samples. Then if higher accuracy is needed, it’s more effective to increase the number of draws rather than to perform thinning. Still, there are situations where thinning might be useful, such as reducing the size of stored data, which is especially important when dealing with a large number of models or when the postprocessing of the samples is expensive, for instance when we need to run expensive computations on every draw.</p>
 <p>To determine an appropriate thinning factor, we can use the effective sample size (ESS). For instance, if you have 2,000 samples and an ESS of 1,000, you would thin by a factor of 2, keeping every other sample. The higher the ESS, the lower the thinning factor required. A more refined approach is to calculate both ESS-tail and ESS-bulk, then use the smaller value, which better accounts for differences in sampling efficiency between the central 90% quantile and the 5% tail quantiles <span class="citation" data-cites="sailynoja_2022">(<a href="References.html#ref-sailynoja_2022" role="doc-biblioref">Säilynoja, Bürkner, and Vehtari 2022</a>)</span>.</p>
 <p>In ArviZ we have the <code>thin</code> function, which allows us to perform thinning automatically.</p>
-<div id="81f7e92d" class="cell" data-execution_count="19">
+<div id="b3f393ec" class="cell" data-execution_count="19">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb18"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb18-1"><a href="#cb18-1"></a>az.thin(sample)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="19">
 <div><svg style="position: absolute; width: 0; height: 0; overflow: hidden">
@@ -3337,24 +3930,73 @@ dl.xr-attrs {
   filter: drop-shadow(1px 1px 5px var(--xr-font-color2));
   stroke-width: 0.8px;
 }
-</style><pre class="xr-text-repr-fallback">&lt;xarray.Dataset&gt; Size: 448B
-Dimensions:       (chain: 4, draw: 4)
+</style><pre class="xr-text-repr-fallback">&lt;xarray.Dataset&gt; Size: 2kB
+Dimensions:       (chain: 4, draw: 21)
 Coordinates:
   * chain         (chain) int64 32B 0 1 2 3
-  * draw          (draw) int64 32B 0 308 616 924
+  * draw          (draw) int64 168B 0 48 96 144 192 240 ... 768 816 864 912 960
 Data variables:
-    good_sample   (chain, draw) float64 128B 0.3661 0.7864 ... 0.1519 0.4031
-    bad_sample_0  (chain, draw) float64 128B 0.0714 0.08674 ... 0.7214 1.108
-    bad_sample_1  (chain, draw) float64 128B 0.3661 0.7864 ... 0.1519 0.4031</pre><div class="xr-wrap" style="display:none"><div class="xr-header"><div class="xr-obj-type">xarray.Dataset</div></div><ul class="xr-sections"><li class="xr-section-item"><input id="section-03b53ff5-8de9-4fe5-88b6-30f6b32c7f25" class="xr-section-summary-in" type="checkbox" disabled=""><label for="section-03b53ff5-8de9-4fe5-88b6-30f6b32c7f25" class="xr-section-summary">Dimensions:</label><div class="xr-section-inline-details"><ul class="xr-dim-list"><li><span class="xr-has-index">chain</span>: 4</li><li><span class="xr-has-index">draw</span>: 4</li></ul></div></li><li class="xr-section-item"><input id="section-4199a690-3dd1-46da-9a23-857eac377dfd" class="xr-section-summary-in" type="checkbox" checked=""><label for="section-4199a690-3dd1-46da-9a23-857eac377dfd" class="xr-section-summary" title="Expand/collapse section">Coordinates: <span>(2)</span></label><div class="xr-section-inline-details"></div><div class="xr-section-details"><ul class="xr-var-list"><li class="xr-var-item"><div class="xr-var-name"><span class="xr-has-index">chain</span></div><div class="xr-var-dims">(chain)</div><div class="xr-var-dtype">int64</div><div class="xr-var-preview xr-preview">0 1 2 3</div><input id="attrs-e9353143-337b-46d8-884c-78cb860d84d8" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-e9353143-337b-46d8-884c-78cb860d84d8" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-4544051f-6b4e-498c-abc9-fbbd16c4a01f" class="xr-var-data-in" type="checkbox"><label for="data-4544051f-6b4e-498c-abc9-fbbd16c4a01f" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array([0, 1, 2, 3])</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span class="xr-has-index">draw</span></div><div class="xr-var-dims">(draw)</div><div class="xr-var-dtype">int64</div><div class="xr-var-preview xr-preview">0 308 616 924</div><input id="attrs-b9ae86fe-b029-4888-8080-ea2fce028980" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-b9ae86fe-b029-4888-8080-ea2fce028980" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-08911b78-0053-4034-9d17-e0e16cdd2e76" class="xr-var-data-in" type="checkbox"><label for="data-08911b78-0053-4034-9d17-e0e16cdd2e76" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array([  0, 308, 616, 924])</pre></div></li></ul></div></li><li class="xr-section-item"><input id="section-c72847c1-f58e-491a-b00a-b172b1d53492" class="xr-section-summary-in" type="checkbox" checked=""><label for="section-c72847c1-f58e-491a-b00a-b172b1d53492" class="xr-section-summary" title="Expand/collapse section">Data variables: <span>(3)</span></label><div class="xr-section-inline-details"></div><div class="xr-section-details"><ul class="xr-var-list"><li class="xr-var-item"><div class="xr-var-name"><span>good_sample</span></div><div class="xr-var-dims">(chain, draw)</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">0.3661 0.7864 ... 0.1519 0.4031</div><input id="attrs-d07b1f6b-0455-4dc2-808d-af60dcbe3ed9" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-d07b1f6b-0455-4dc2-808d-af60dcbe3ed9" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-ccaed9a3-9a52-4f50-a2e0-eb4f8a3bab17" class="xr-var-data-in" type="checkbox"><label for="data-ccaed9a3-9a52-4f50-a2e0-eb4f8a3bab17" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array([[0.36610475, 0.78636751, 0.51138167, 0.15025618],
-       [0.22672028, 0.09945281, 0.19787423, 0.64621791],
-       [0.40832387, 0.21469846, 0.17243945, 0.48192411],
-       [0.73288515, 0.2556624 , 0.15193088, 0.40308445]])</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_0</span></div><div class="xr-var-dims">(chain, draw)</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">0.0714 0.08674 ... 0.7214 1.108</div><input id="attrs-fbe78134-8f04-455b-bc14-d0c64aa9b264" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-fbe78134-8f04-455b-bc14-d0c64aa9b264" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-c4982102-bdf7-4811-8cf9-2ea4bcc0eaff" class="xr-var-data-in" type="checkbox"><label for="data-c4982102-bdf7-4811-8cf9-2ea4bcc0eaff" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array([[0.07139604, 0.08673756, 0.24009538, 0.18281916],
-       [0.15437162, 0.2389048 , 0.305509  , 0.34947182],
-       [0.31445014, 0.37375893, 0.46626187, 0.53174305],
-       [0.48259863, 0.6178953 , 0.72137822, 1.10821872]])</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_1</span></div><div class="xr-var-dims">(chain, draw)</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">0.3661 0.7864 ... 0.1519 0.4031</div><input id="attrs-dfdfa63f-4b46-4929-9949-881515e80f77" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-dfdfa63f-4b46-4929-9949-881515e80f77" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-706ecdf4-b658-4af2-bbef-995c419ee38d" class="xr-var-data-in" type="checkbox"><label for="data-706ecdf4-b658-4af2-bbef-995c419ee38d" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array([[0.36610475, 0.78636751, 0.79897638, 0.15025618],
-       [0.22672028, 0.09945281, 0.19787423, 0.64621791],
-       [0.40832387, 0.21469846, 0.17243945, 0.48192411],
-       [0.73288515, 0.2556624 , 0.15193088, 0.40308445]])</pre></div></li></ul></div></li></ul></div></div>
+    good_sample   (chain, draw) float64 672B 0.3661 0.3868 ... 0.5498 0.2211
+    bad_sample_0  (chain, draw) float64 672B 1.758 0.3288 ... 0.9884 0.4431
+    bad_sample_1  (chain, draw) float64 672B 0.3661 0.3868 ... 0.5498 0.2211</pre><div class="xr-wrap" style="display:none"><div class="xr-header"><div class="xr-obj-type">xarray.Dataset</div></div><ul class="xr-sections"><li class="xr-section-item"><input id="section-c19db906-e946-471c-a48e-55d47d4d9aaa" class="xr-section-summary-in" type="checkbox" disabled=""><label for="section-c19db906-e946-471c-a48e-55d47d4d9aaa" class="xr-section-summary">Dimensions:</label><div class="xr-section-inline-details"><ul class="xr-dim-list"><li><span class="xr-has-index">chain</span>: 4</li><li><span class="xr-has-index">draw</span>: 21</li></ul></div></li><li class="xr-section-item"><input id="section-2176ac6d-9bc3-4a76-a99b-21b62e844238" class="xr-section-summary-in" type="checkbox" checked=""><label for="section-2176ac6d-9bc3-4a76-a99b-21b62e844238" class="xr-section-summary" title="Expand/collapse section">Coordinates: <span>(2)</span></label><div class="xr-section-inline-details"></div><div class="xr-section-details"><ul class="xr-var-list"><li class="xr-var-item"><div class="xr-var-name"><span class="xr-has-index">chain</span></div><div class="xr-var-dims">(chain)</div><div class="xr-var-dtype">int64</div><div class="xr-var-preview xr-preview">0 1 2 3</div><input id="attrs-749b62c7-fade-40c3-a20b-c4faecc4fd47" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-749b62c7-fade-40c3-a20b-c4faecc4fd47" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-945395c8-4813-4d68-9b9c-b69fccf15df5" class="xr-var-data-in" type="checkbox"><label for="data-945395c8-4813-4d68-9b9c-b69fccf15df5" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array([0, 1, 2, 3])</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span class="xr-has-index">draw</span></div><div class="xr-var-dims">(draw)</div><div class="xr-var-dtype">int64</div><div class="xr-var-preview xr-preview">0 48 96 144 192 ... 816 864 912 960</div><input id="attrs-6c0b8497-ac56-4817-aff1-63b10cffdc51" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-6c0b8497-ac56-4817-aff1-63b10cffdc51" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-a4e20006-5653-45f8-a626-12c6d6614c4b" class="xr-var-data-in" type="checkbox"><label for="data-a4e20006-5653-45f8-a626-12c6d6614c4b" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array([  0,  48,  96, 144, 192, 240, 288, 336, 384, 432, 480, 528, 576, 624,
+       672, 720, 768, 816, 864, 912, 960])</pre></div></li></ul></div></li><li class="xr-section-item"><input id="section-9ca33b2b-4205-44b2-a38d-599e611335cf" class="xr-section-summary-in" type="checkbox" checked=""><label for="section-9ca33b2b-4205-44b2-a38d-599e611335cf" class="xr-section-summary" title="Expand/collapse section">Data variables: <span>(3)</span></label><div class="xr-section-inline-details"></div><div class="xr-section-details"><ul class="xr-var-list"><li class="xr-var-item"><div class="xr-var-name"><span>good_sample</span></div><div class="xr-var-dims">(chain, draw)</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">0.3661 0.3868 ... 0.5498 0.2211</div><input id="attrs-066d4025-675d-47ef-910b-c06270a4d68d" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-066d4025-675d-47ef-910b-c06270a4d68d" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-9954017a-02b7-4cec-90f9-d2bea96443d0" class="xr-var-data-in" type="checkbox"><label for="data-9954017a-02b7-4cec-90f9-d2bea96443d0" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array([[0.36610475, 0.38675645, 0.08704709, 0.61139975, 0.19035589,
+        0.25121252, 0.58742   , 0.43523792, 0.92442167, 0.2209546 ,
+        0.05588385, 0.06844975, 0.1801006 , 0.3014109 , 0.19535889,
+        0.28937917, 0.46685932, 0.33773061, 0.3377002 , 0.18389066,
+        0.1490708 ],
+       [0.22672028, 0.17971706, 0.352188  , 0.19803868, 0.32556968,
+        0.32480248, 0.3754227 , 0.91385956, 0.16477289, 0.24415078,
+        1.13653226, 0.14262144, 0.74967507, 0.20903105, 0.46757516,
+        0.21922111, 0.08216209, 0.28699546, 0.17910804, 0.48177944,
+        0.06901323],
+       [0.40832387, 0.45626627, 0.56289778, 0.0470119 , 0.26015151,
+        0.18044067, 0.75160923, 0.29266703, 0.25753374, 0.39819484,
+        0.48817567, 0.37585548, 0.36868855, 0.17202826, 0.05501382,
+        0.32905212, 0.08173376, 0.27748967, 0.11757418, 0.05648439,
+        0.15482641],
+       [0.73288515, 0.4796349 , 0.09595019, 0.36069134, 0.23658791,
+        0.20741805, 0.57638016, 0.11600666, 1.28713875, 0.18569049,
+        0.28837183, 0.41026657, 0.25256698, 0.46493052, 0.4673814 ,
+        0.38119811, 0.51509261, 0.30710265, 0.18438491, 0.54978092,
+        0.2210691 ]])</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_0</span></div><div class="xr-var-dims">(chain, draw)</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">1.758 0.3288 ... 0.9884 0.4431</div><input id="attrs-761d1ddf-4fc3-452e-ba1e-a37dc415dd6a" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-761d1ddf-4fc3-452e-ba1e-a37dc415dd6a" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-3d94fca4-7161-4d4e-ae58-f1be359cea1c" class="xr-var-data-in" type="checkbox"><label for="data-3d94fca4-7161-4d4e-ae58-f1be359cea1c" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array([[ 1.75755588,  0.32884226, -1.63038381,  1.23768706,  1.66665649,
+        -0.42871706,  1.41006449,  0.70539005,  0.24081598, -0.3636521 ,
+        -0.22002114,  1.47796344, -0.56341376,  0.80888421,  0.73031878,
+         0.35282115,  1.36578558,  0.38868277, -0.83397259,  1.01277202,
+         2.08665032],
+       [-0.97408426, -0.39582969, -0.84860674, -0.23360903, -1.23486429,
+        -0.75248631, -0.70470107, -0.22352718, -1.34647393, -1.70851065,
+         0.30350165, -0.57378196, -0.26682397,  0.36194054, -1.58206884,
+        -0.63669413,  0.83862787, -2.00666295, -0.8261207 , -0.18073485,
+         0.51013133],
+       [-0.33250579,  0.46081595,  1.40480693,  0.47218507,  0.80313567,
+        -0.79786508, -0.57504514, -0.38708712, -1.19504868,  0.60850828,
+         0.50719452, -1.16263023, -2.49751454, -1.15525519,  0.28001135,
+        -0.07792036,  0.45019253,  0.05299913,  0.77529456, -2.01119348,
+         0.04029443],
+       [-0.90871906, -0.37681692, -0.88372242,  0.63539964, -2.0080269 ,
+         1.49093727,  0.98163243, -0.4474436 , -0.01726814,  0.00312135,
+         0.01943819,  0.72275174,  1.12073565, -2.98335177, -0.50359799,
+        -0.07386853, -0.73756739,  0.50283779, -0.24343144,  0.9883631 ,
+         0.44305852]])</pre></div></li><li class="xr-var-item"><div class="xr-var-name"><span>bad_sample_1</span></div><div class="xr-var-dims">(chain, draw)</div><div class="xr-var-dtype">float64</div><div class="xr-var-preview xr-preview">0.3661 0.3868 ... 0.5498 0.2211</div><input id="attrs-7aacd2b7-326f-4fa1-a868-5763f7b93e90" class="xr-var-attrs-in" type="checkbox" disabled=""><label for="attrs-7aacd2b7-326f-4fa1-a868-5763f7b93e90" title="Show/Hide attributes"><svg class="icon xr-icon-file-text2"><use href="#icon-file-text2"></use></svg></label><input id="data-1a485536-c967-4745-88f1-bc23b5f9974e" class="xr-var-data-in" type="checkbox"><label for="data-1a485536-c967-4745-88f1-bc23b5f9974e" title="Show/Hide data repr"><svg class="icon xr-icon-database"><use href="#icon-database"></use></svg></label><div class="xr-var-attrs"><dl class="xr-attrs"></dl></div><div class="xr-var-data"><pre>array([[0.36610475, 0.38675645, 0.08704709, 0.61139975, 0.19035589,
+        0.25121252, 0.58742   , 0.43523792, 0.92442167, 0.2209546 ,
+        0.05588385, 0.06844975, 0.1801006 , 0.77330052, 0.19535889,
+        0.82445883, 0.83164016, 0.33773061, 0.84533575, 0.18389066,
+        0.1490708 ],
+       [0.22672028, 0.17971706, 0.352188  , 0.19803868, 0.32556968,
+        0.32480248, 0.3754227 , 0.91385956, 0.16477289, 0.24415078,
+        1.13653226, 0.14262144, 0.74967507, 0.20903105, 0.46757516,
+        0.21922111, 0.08216209, 0.28699546, 0.17910804, 0.48177944,
+        0.06901323],
+       [0.40832387, 0.45626627, 0.56289778, 0.0470119 , 0.26015151,
+        0.18044067, 0.75160923, 0.29266703, 0.25753374, 0.39819484,
+        0.48817567, 0.37585548, 0.36868855, 0.17202826, 0.05501382,
+        0.32905212, 0.08173376, 0.27748967, 0.11757418, 0.05648439,
+        0.15482641],
+       [0.73288515, 0.4796349 , 0.09595019, 0.36069134, 0.23658791,
+        0.20741805, 0.57638016, 0.11600666, 1.28713875, 0.18569049,
+        0.28837183, 0.41026657, 0.25256698, 0.46493052, 0.4673814 ,
+        0.38119811, 0.51509261, 0.30710265, 0.18438491, 0.54978092,
+        0.2210691 ]])</pre></div></li></ul></div></li></ul></div></div>
 </div>
 </div>
 <p>Additionally, if needed, we can specify the thinning factor manually by passing an integer to the argument <code>factor</code>.</p>
@@ -3364,7 +4006,7 @@ Data variables:
 <h2 data-number="4.5" class="anchored" data-anchor-id="diagnosis-of-gradient-based-algorithms"><span class="header-section-number">4.5</span> Diagnosis of gradient-based algorithms</h2>
 <p>Due to its internal workings, algorithms like NUTS offer some specific tests that are not available to other methods. These tests are generally very sensitive.</p>
 <p>To exemplify this we are going to load two InferenceData from pre-calculated models. The details of how these data were generated are not relevant at the moment. We will only say that they are two models that are mathematically equivalent but parameterized in different ways. In this case, the parameterization affects the efficiency of the sampler. The <code>non_centered</code> model is sampled more efficiently than the <code>centered</code> model.</p>
-<div id="180e4658" class="cell" data-execution_count="20">
+<div id="c3900a03" class="cell" data-execution_count="20">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb19-1"><a href="#cb19-1"></a>idata_cm <span class="op">=</span> az.load_arviz_data(<span class="st">"centered_eight"</span>)</span>
 <span id="cb19-2"><a href="#cb19-2"></a>idata_ncm <span class="op">=</span> az.load_arviz_data(<span class="st">"non_centered_eight"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
@@ -3375,7 +4017,7 @@ Data variables:
 <li>Deterministic sampling (following the Hamiltonian)</li>
 <li>A random walk in momentum space</li>
 </ul>
-<p>If the transition energy distribution is similar to the marginal energy distribution, then NUTS can generate samples of the marginal energy distribution that are <em>almost</em> independent between transitions. We can evaluate this visually as shown in <a href="#fig-energy_plot_cm" class="quarto-xref">Figure&nbsp;<span>4.12</span></a> for the <code>centered_eight</code> model and <a href="#fig-energy_plot_ncm" class="quarto-xref">Figure&nbsp;<span>4.13</span></a> for the <code>non_centered_eight</code>. <!-- or numerically, calculating the Bayesian Fraction of Missing Information (BFMI) --></p>
+<p>If the transition energy distribution is similar to the marginal energy distribution, then NUTS can generate samples of the marginal energy distribution that are <em>almost</em> independent between transitions. We can evaluate this visually as shown in <a href="#fig-energy_plot_cm" class="quarto-xref">Figure&nbsp;<span>4.13</span></a> for the <code>centered_eight</code> model and <a href="#fig-energy_plot_ncm" class="quarto-xref">Figure&nbsp;<span>4.14</span></a> for the <code>non_centered_eight</code>. <!-- or numerically, calculating the Bayesian Fraction of Missing Information (BFMI) --></p>
 <div id="cell-fig-energy_plot_cm" class="cell" data-execution_count="21">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb20"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb20-1"><a href="#cb20-1"></a>az.plot_energy(idata_cm)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display">
@@ -3385,7 +4027,7 @@ Data variables:
 <img src="MCMC_diagnostics_files/figure-html/fig-energy_plot_cm-output-1.png" width="904" height="209" class="figure-img">
 </div>
 <figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-energy_plot_cm-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Figure&nbsp;4.12: Energy plot for <code>centered_eight</code> model.
+Figure&nbsp;4.13: Energy plot for <code>centered_eight</code> model.
 </figcaption>
 </figure>
 </div>
@@ -3400,7 +4042,7 @@ Figure&nbsp;4.12: Energy plot for <code>centered_eight</code> model.
 <img src="MCMC_diagnostics_files/figure-html/fig-energy_plot_ncm-output-1.png" width="904" height="209" class="figure-img">
 </div>
 <figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-energy_plot_ncm-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Figure&nbsp;4.13: Energy plot for <code>non_centered_eight</code> model.
+Figure&nbsp;4.14: Energy plot for <code>non_centered_eight</code> model.
 </figcaption>
 </figure>
 </div>
@@ -3411,7 +4053,7 @@ Figure&nbsp;4.13: Energy plot for <code>non_centered_eight</code> model.
 <h3 data-number="4.5.2" class="anchored" data-anchor-id="divergences"><span class="header-section-number">4.5.2</span> Divergences</h3>
 <p>One advantage of NUTS is that it <em>fails with style</em>. This happens, for example, when trying to go from regions of low curvature to regions of high curvature. In these cases, the numerical trajectories may diverge. Essentially this happens because in these cases there is no single set of hyper-parameters that allows efficient sampling of both regions. So one region is sampled properly and when the sampler moves to the other region it fails. Divergent numerical trajectories are extremely sensitive identifiers of <em>pathological neighborhoods</em>.</p>
 <p>The following example shows two things; the <code>non_centered</code> model shows several divergences (red circles) grouped in one region. In the <code>centered</code> model, which has no divergence, you can see that around that same region, there are samples for smaller values of <code>tau</code>. That is to say, the <code>non_centered</code> model fails to sample a region, but at least it warns that it is having problems sampling that region!</p>
-<div id="e4a9249b" class="cell" data-execution_count="24">
+<div id="259d062d" class="cell" data-execution_count="24">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb22"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb22-1"><a href="#cb22-1"></a><span class="cf">for</span> data <span class="kw">in</span> [idata_cm, idata_ncm]:</span>
 <span id="cb22-2"><a href="#cb22-2"></a>    az.plot_pair(</span>
 <span id="cb22-3"><a href="#cb22-3"></a>        data,</span>
@@ -3435,7 +4077,7 @@ Figure&nbsp;4.13: Energy plot for <code>non_centered_eight</code> model.
 </div>
 </div>
 <p>Another plot that can be useful to diagnose divergences is <code>az.plot_parallel()</code>, which shows the samples in parallel coordinates. A parallel coordinates plot is a way to visualize high-dimensional data by plotting each dimension as a vertical line and connecting the points across dimensions with lines.</p>
-<p>From <a href="#fig-parallel_plot" class="quarto-xref">Figure&nbsp;<span>4.14</span></a> we can see that the <code>centered</code> model has divergences in the region where <code>tau</code> takes small values.</p>
+<p>From <a href="#fig-parallel_plot" class="quarto-xref">Figure&nbsp;<span>4.15</span></a> we can see that the <code>centered</code> model has divergences in the region where <code>tau</code> takes small values.</p>
 <div id="cell-fig-parallel_plot" class="cell" data-execution_count="25">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb23"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb23-1"><a href="#cb23-1"></a>az.plot_parallel(</span>
 <span id="cb23-2"><a href="#cb23-2"></a>    idata_cm,</span>
@@ -3450,7 +4092,7 @@ Figure&nbsp;4.13: Energy plot for <code>non_centered_eight</code> model.
 <img src="MCMC_diagnostics_files/figure-html/fig-parallel_plot-output-1.png" width="683" height="308" class="figure-img">
 </div>
 <figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-parallel_plot-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Figure&nbsp;4.14: Parallel coordinates plot for <code>centereed</code> model.
+Figure&nbsp;4.15: Parallel coordinates plot for <code>centereed</code> model.
 </figcaption>
 </figure>
 </div>
@@ -3461,9 +4103,8 @@ Figure&nbsp;4.14: Parallel coordinates plot for <code>centereed</code> model.
 <section id="what-to-do-when-the-diagnoses-are-wrong" class="level2" data-number="4.6">
 <h2 data-number="4.6" class="anchored" data-anchor-id="what-to-do-when-the-diagnoses-are-wrong"><span class="header-section-number">4.6</span> What to do when the diagnoses are wrong?</h2>
 <ul>
-<li><p>More samples or more tuning steps. This is usually only useful when the problems are minor</p></li>
-<li><p>Burn-in. Modern software like PyMC uses several samples to tune the hyper-parameters of the sampling methods. By default, these samples are eliminated, so in general, it is not necessary to do Burn-in manually.</p></li>
-<li><p>Change sampling method!</p></li>
+<li><p>More samples or more tuning steps. This is usually only useful when the problems are minor. For example, if the effective sample size is slightly lower than desired, or $ $ is slightly above 1.01, increasing the number of draws can help improve the estimates.</p></li>
+<li><p>Burn-in. Modern software like PyMC uses several draws to tune the hyper-parameters of the sampling methods. These draws are automatically eliminated, in general this makes it unnecessary to perform burn-in manually.</p></li>
 <li><p>Reparameterize the model</p></li>
 <li><p>Improve priors</p>
 <ul>
@@ -3487,9 +4128,6 @@ MacEachern, Steven N., and L. Mark Berliner. 1994. <span>“Subsampling the <spa
 </div>
 <div id="ref-sailynoja_2022" class="csl-entry" role="listitem">
 Säilynoja, Teemu, Paul-Christian Bürkner, and Aki Vehtari. 2022. <span>“Graphical Test for Discrete Uniformity and Its Applications in Goodness-of-Fit Evaluation and Multiple Sample Comparison.”</span> <em>Statistics and Computing</em> 32 (2): 32. <a href="https://doi.org/10.1007/s11222-022-10090-6">https://doi.org/10.1007/s11222-022-10090-6</a>.
-</div>
-<div id="ref-talts_2020" class="csl-entry" role="listitem">
-Talts, Sean, Michael Betancourt, Daniel Simpson, Aki Vehtari, and Andrew Gelman. 2020. <span>“Validating Bayesian Inference Algorithms with Simulation-Based Calibration.”</span> <a href="https://arxiv.org/abs/1804.06788">https://arxiv.org/abs/1804.06788</a>.
 </div>
 <div id="ref-vehtari_2021" class="csl-entry" role="listitem">
 Vehtari, Aki, Andrew Gelman, Daniel Simpson, Bob Carpenter, and Paul-Christian Bürkner. 2021. <span>“<span class="nocase">Rank-Normalization, Folding, and Localization: An Improved <span class="math inline">\(\widehat{R}\)</span> for Assessing Convergence of MCMC (with Discussion)</span>.”</span> <em>Bayesian Analysis</em> 16 (2): 667–718. <a href="https://doi.org/10.1214/20-BA1221">https://doi.org/10.1214/20-BA1221</a>.
