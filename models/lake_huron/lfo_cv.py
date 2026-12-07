@@ -51,6 +51,6 @@ idata.to_netcdf(OUTPUT_DIR / "lfo_cv_00.nc")
 
 # Posterior draws for every training window that exact and approximate LFO-CV can request
 cutoffs = np.arange(L, N + 1)
-posteriors = [fit_ar(int(cutoff)).posterior.ds[["mu", "rho", "sigma"]] for cutoff in cutoffs]
+posteriors = [fit_ar(int(cutoff)).posterior.dataset[["mu", "rho", "sigma"]] for cutoff in cutoffs]
 refits = xr.concat(posteriors, dim=pd.Index(cutoffs, name="cutoff"))
 refits.to_netcdf(OUTPUT_DIR / "lfo_cv_01.nc")

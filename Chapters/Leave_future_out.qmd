@@ -1,5 +1,7 @@
 ---
 image: ../social-card.png
+description: "Evaluate Bayesian time series forecasts with leave-future-out cross-validation in ArviZ, using PSIS to avoid most refits and scoring with ELPD or CRPS."
+pagetitle: "Leave-Future-Out Cross-Validation for Time Series (PSIS-LFO-CV) | EABM"
 ---
 
 # Approximate leave-future-out cross-validation for Bayesian time series models {#sec-lfo-cv}
@@ -17,17 +19,21 @@ plt.rcParams["figure.dpi"] = 75
 SEED = 5838296
 ```
 
-Cross-validation asks a model to predict data that were not used to fit it. For a time series, however, which data are held out matters. If we remove an observation from the middle of a series while keeping later observations in the training data, information from the future can influence a prediction of the past. That setup can be useful for some missing-data problems, but it does not represent forecasting.
+Cross-validation asks a model to predict data that were not used to fit it. For a time series, it matters a great deal which data we hold out. If we remove one observation from the middle of a series and keep everything after it, the model gets to make its prediction already knowing what came next. That setup can be useful for some missing-data problems, but it is not forecasting.
 
-Leave-future-out cross-validation (LFO-CV) preserves the ordering of the series. At each forecast origin, the model is conditioned only on observations available up to that point and is scored on observations that come next. Repeating this exercise over the observed history gives us a way to estimate how the model would have performed if we had used it prospectively.
+Leave-future-out cross-validation (LFO-CV) preserves the ordering of the series. At each forecast origin, the model sees only the observations available up to that point and has to predict the ones that come next. Repeating this exercise over the observed history tells us how the model would have performed if we had been using it all along.
 
-The main obstacle is computation. Exact LFO-CV requires fitting the model repeatedly as the training window grows. In this chapter, we demonstrate how to use the Pareto smoothed importance sampling (PSIS) approximation from @burkner_2020 to avoid most of those refits, building on the PSIS leave-one-out cross-validation (PSIS-LOO-CV) ideas from @sec-model-comparison. We walk through ArviZ's `lfo_cv()` function on the Lake Huron series, comparing exact and approximate LFO-CV for one-step and four-step forecasts and showing how a `SamplingWrapper` supplies the refitting logic. For theoretical background and details of the method, we recommend you read @burkner_2020 and references therein. This example is adapted from the [leave-future-out vignette](https://mc-stan.org/loo/articles/loo2-lfo.html) in the loo package documentation.
+Exact LFO-CV is expensive, because the model has to be refit every time the training window grows. In this chapter, we demonstrate how to use the Pareto smoothed importance sampling (PSIS) approximation from @burkner_2020 to avoid most of those refits, building on the PSIS leave-one-out cross-validation (PSIS-LOO-CV) ideas from @sec-model-comparison.
+
+We walk through ArviZ's `lfo_cv()` function on the Lake Huron series, comparing exact and approximate LFO-CV for one-step and four-step forecasts and showing how a `SamplingWrapper` supplies the refitting logic. We then use `lfo_score()` to score the same forecasts with the continuous ranked probability score instead of the log score.
+
+For theoretical background and details of the method, we recommend you read @burkner_2020 and references therein. This example is adapted from the [leave-future-out vignette](https://mc-stan.org/loo/articles/loo2-lfo.html) in the loo package documentation.
 
 ## $M$-step-ahead predictions
 
-Suppose we have observed a series through time $i$ and want to predict what comes next. If we score only $y_{i+1}$, we have a one-step-ahead prediction. If we score the next $M$ observations, $y_{i+1}, \ldots, y_{i+M}$, we have an $M$-step-ahead prediction ($M$-SAP). We call $i$ the forecast origin. LFO-CV moves this origin through the observed series and repeatedly asks how well the model predicts the next $M$ observations given only the data that would have been available at that point in time.
+Suppose we have observed a series through time $i$ and want to predict what comes next. If we score only $y_{i+1}$, we have a one-step-ahead prediction. If we instead score the next $M$ observations, $y_{i+1}, \ldots, y_{i+M}$, we have an $M$-step-ahead prediction ($M$-SAP). In both cases we call $i$ the forecast origin. LFO-CV moves this origin through the observed series and repeatedly asks how well the model predicts the next $M$ observations given only the data that would have been available at that point in time.
 
-Early in a series there may not be enough information to fit the model well enough for a meaningful forecast. We therefore choose a minimum training size $L$. With $L = 10$, the first forecast origin is $i = 10$, and the first quantity we score begins at $y_{11}$. More generally, for a series $y = (y_1, y_2, \ldots, y_N)$, the predictive quantity at origin $i$ is
+Early in a series there may not be enough information to fit the model well enough for a meaningful forecast. To guard against that, we choose a minimum training size $L$. With $L = 10$, the first forecast origin is $i = 10$ and the first quantity we score begins at $y_{11}$. More generally, for a series $y = (y_1, y_2, \ldots, y_N)$, the predictive quantity at origin $i$ is
 
 $$
 p(y_{i+1:M} \mid y_{1:i}) = p(y_{i+1}, \ldots, y_{i+M} \mid y_1, \ldots, y_i)
@@ -45,11 +51,13 @@ $$
 p(y_{i+1:M} \mid y_{1:i}) \approx \frac{1}{S} \sum_{s=1}^S p(y_{i+1:M} \mid y_{1:i}, \theta_{1:i}^{(s)}).
 $$
 
-Each forecast origin contributes one log predictive density, and summing those contributions gives the LFO-CV estimate of expected log predictive density (ELPD). Computing it exactly is conceptually simple. We fit the model to $y_{1:i}$, score the next $M$ observations, move the origin forward, and repeat. The expensive part is that every new origin requires a new posterior fit. For Bayesian time series models, that cost can quickly dominate the analysis.
+Summing the log predictive densities of all forecast origins gives the LFO-CV estimate of the expected log predictive density (ELPD). To compute it exactly, we fit the model to $y_{1:i}$, score the next $M$ observations, move the origin forward, and repeat. For Bayesian time series models, the cost of one posterior fit per origin can quickly dominate the analysis.
 
 ## Approximate $M$-step-ahead predictions with PSIS
 
-The approximation in @burkner_2020, which we refer to as PSIS-LFO-CV, avoids fitting a new posterior at every origin by reusing draws from the most recent refit. We begin with an exact fit to the first $L$ observations and call its endpoint $i^\star = L$. That posterior gives an exact prediction at the first forecast origin. As the origin advances beyond $i^\star$, we keep the same posterior draws and reweight them so that they approximate the posterior we would have obtained after including the newly observed data. The resulting predictive density is
+Adding one more observation to a series rarely changes the posterior very much. The approximation in @burkner_2020, which we refer to as PSIS-LFO-CV, takes advantage of this and avoids fitting a new posterior at every origin by reusing draws from the most recent refit. We begin with an exact fit to the first $L$ observations and call its endpoint $i^\star = L$. That posterior gives an exact prediction at the first forecast origin.
+
+As the origin advances beyond $i^\star$, we keep the same posterior draws and reweight them so that they approximate the posterior we would have obtained after including the newly observed data. The resulting predictive density is
 
 $$
 p(y_{i+1:M} \mid y_{1:i}) \approx \frac{\sum_{s=1}^S w_i^{(s)} \, p(y_{i+1:M} \mid y_{1:i}, \theta^{(s)})}{\sum_{s=1}^S w_i^{(s)}}.
@@ -61,13 +69,26 @@ $$
 r_i^{(s)} = \frac{f_{1:i}(\theta^{(s)})}{f_{1:i^\star}(\theta^{(s)})} \propto \prod_{j \in (i^\star + 1):i} p(y_j \mid y_{1:(j-1)}, \theta^{(s)}),
 $$
 
-where $f_{1:i} = p(\theta \mid y_{1:i})$. Only the observations added after $i^\star$ enter the product because they are exactly what distinguishes the target posterior from the posterior we actually sampled. The normalizing constants of the two posteriors are unknown, so the ratios are only known up to a constant and the calculation uses self-normalized importance sampling. PSIS then regularizes the largest ratios before they are used as weights.
+where $f_{1:i} = p(\theta \mid y_{1:i})$. Only the observations added after $i^\star$ enter the product because they are what distinguishes the target posterior from the posterior we actually sampled. With the normalizing constants of the two posteriors unknown, the ratios are only known up to a constant and the calculation uses self-normalized importance sampling. PSIS then regularizes the largest ratios before they are used as weights.
 
-Reusing a posterior works only while it remains a reasonable proposal for the later posteriors. As the training window grows, the two distributions drift apart and the importance ratios become more variable, and the Pareto-$k$ diagnostic tells us when the approximation is becoming unreliable [@vehtari_2024], just as it does for PSIS-LOO-CV in @sec-efficient-loo-cv. Once $k$ crosses the threshold $\tau$, we refit the model through the current origin, set that point as the new $i^\star$, and continue from the fresh posterior. We use the same $\tau = 0.7$ that ArviZ applies to PSIS-LOO-CV, since @burkner_2020 showed in simulations that PSIS-LFO-CV is accurate for any threshold between $0.5$ and $0.7$ and does not need a stricter value. The computational gain comes from how long each refit remains useful before another one is needed.
+A posterior can be reused only while it remains a reasonable proposal for the later posteriors. As the training window grows, the two distributions drift apart and the importance ratios become more variable. The Pareto-$k$ diagnostic tells us when the approximation is becoming unreliable [@vehtari_2024], just as it does for PSIS-LOO-CV in @sec-efficient-loo-cv.
+
+Once $k$ crosses the threshold $\tau$, we refit the model through the current origin, set that point as the new $i^\star$, and continue from the fresh posterior. We use the same $\tau = 0.7$ that ArviZ applies to PSIS-LOO-CV. In the simulations of @burkner_2020, PSIS-LFO-CV was accurate for any threshold between $0.5$ and $0.7$ and did not need a stricter value.
+
+Putting these pieces together, PSIS-LFO-CV follows six steps.
+
+1. Fit the model to the first $L$ observations, set $i^\star = L$, and compute the predictive density at this first origin exactly
+2. Move to the next origin $i$ and compute the importance ratios $r_i^{(s)}$ from the observations added since the last refit, $y_{i^\star + 1}, \ldots, y_i$
+3. Smooth the ratios with PSIS to obtain the weights $w_i^{(s)}$ and the Pareto-$k$ estimate
+4. If $k \le \tau$, keep the draws and compute the predictive density of $y_{i+1:M}$ as the weighted average above
+5. If $k > \tau$, refit the model to $y_{1:i}$, set $i^\star = i$, and compute the predictive density exactly from the new draws
+6. Repeat steps 2 to 5 until the last origin $i = N - M$
+
+The fewer times we land on step 5, the more we save. The computational gain comes from how long each refit remains useful before another one is needed.
 
 ## Autoregressive models
 
-Our example uses an autoregressive (AR) model, so it helps to briefly fix the notation. In an AR($p$) model, the current observation depends on the previous $p$ values of the series,
+Before we meet the data, it helps to fix the notation for the autoregressive (AR) model that our example uses. In an AR($p$) model, the current observation depends on the previous $p$ values of the series,
 
 $$
 y_t = \eta_t + \sum_{k=1}^p \varphi_k y_{t-k} + \varepsilon_t,
@@ -77,11 +98,11 @@ where $\eta_t$ collects any non-autoregressive part of the mean, $\varphi_k$ con
 
 ## Lake Huron data and AR(4) model
 
-We now put the method into a concrete workflow using the Lake Huron series. It contains 98 annual water-level measurements, in feet, spanning 1875 through 1972.
+To demonstrate PSIS-LFO-CV, we use the annual water level of Lake Huron, measured in feet from 1875 through 1972. With only 98 observations, exact LFO-CV stays affordable and gives us a benchmark for the approximation. The goal is to forecast the level in the coming years from the history observed so far.
 
 ### Loading and preparing the data
 
-We first load the observations and inspect the series itself.
+Let's load the observations and take a first look at the series.
 
 ```{python}
 import pandas as pd
@@ -100,13 +121,15 @@ ax.plot(years, y, "o", ms=3)
 ax.set(xlabel="Year", ylabel="Water level (ft)")
 ```
 
-The year-to-year changes in @fig-lake-huron are clearly persistent, and the later part of the series tends to sit below the earlier part. We model that local dependence with four autoregressive lags and write the process as fluctuations around a mean level $\mu$,
+In @fig-lake-huron a high year tends to be followed by another high year, and the later part of the series sits below the earlier part. We model that year-to-year dependence with four autoregressive lags and write the process as fluctuations around a mean level $\mu$,
 
 $$
 y_t \sim \mathcal{N}\Big(\mu + \sum_{k=1}^{4} \rho_k (y_{t-k} - \mu), \, \sigma^2\Big).
 $$
 
-We use $\rho_k \sim \mathcal{N}(0, 0.5^2)$, $\mu \sim t_3(\text{median}(y), 2.5)$, and $\sigma \sim t_3^{+}(2.5)$. Centering the lagged observations around $\mu$ makes $\mu$ the long-run level when the autoregressive dynamics are stable. The first four measurements provide the initial lag values rather than likelihood contributions, so the modeled responses begin at $y_5$. We construct the lag matrix once, with one column per lag, and reuse it for the full fit and every later refit.
+We use $\rho_k \sim \mathcal{N}(0, 0.5^2)$, $\mu \sim t_3(\text{median}(y), 2.5)$, and $\sigma \sim t_3^{+}(2.5)$. Centering the lagged observations around $\mu$ makes $\mu$ the long-run level when the autoregressive dynamics are stable.
+
+Because the first four measurements only provide the initial lag values, the modeled responses begin at $y_5$. We construct the lag matrix once, with one column per lag, and reuse it for the full fit and every later refit.
 
 ```{python}
 P = 4
@@ -116,7 +139,9 @@ coords = {"lag": np.arange(1, P + 1), "time": np.arange(P, N)}
 
 ### Model specification and fitting
 
-We can fit the model with PyMC, Bambi, or CmdStanPy. In PyMC, we place the lags and response in data containers so that a refit can shorten the observed window by updating those containers instead of rebuilding the model. Bambi has no autoregressive term, but conditional on the lags the model is a linear regression on lagged values, so we fit it with the lags as predictors and Bambi's default priors for the intercept and $\sigma$, then express the posterior in terms of $\mu$, $\rho$, and $\sigma$.
+We can fit the model with PyMC, Bambi, or CmdStanPy. In PyMC, we place the lags and response in data containers so that a refit can shorten the observed window by updating those containers instead of rebuilding the model.
+
+Bambi does not have an autoregressive term, but conditional on the lags the model is a linear regression on the lagged values with intercept $\alpha = \mu (1 - \sum_k \rho_k)$. We fit that regression with Bambi's default priors for the intercept and $\sigma$ and then use the relation above to express the posterior in terms of $\mu$, $\rho$, and $\sigma$.
 
 ::: {.panel-tabset group="ppl"}
 ## PyMC
@@ -134,14 +159,14 @@ with pm.Model(coords=coords) as ar_model:
     mean = mu + pm.math.dot(lag_data - mu, rho)
     pm.Normal("y", mu=mean, sigma=sigma, observed=y_data, dims="time")
 
-    idata = pm.sample(
+    data = pm.sample(
         draws=1000,
         tune=1000,
         chains=4,
         target_accept=0.99,
         random_seed=SEED + N
     )
-    pm.compute_log_likelihood(idata)
+    pm.compute_log_likelihood(data)
 ```
 
 ## Bambi
@@ -156,28 +181,28 @@ lag_df["y"] = y[P:]
 priors = {f"lag{k}": bmb.Prior("Normal", mu=0, sigma=0.5) for k in range(1, P + 1)}
 
 
-def to_ar_params(idata):
+def to_ar_params(data):
     """Express the regression posterior in terms of mu, rho, and sigma."""
-    post = idata.posterior
+    post = data.posterior
     rho = xr.concat([post[f"lag{k}"] for k in range(1, P + 1)], dim="lag")
     post["rho"] = rho.assign_coords(lag=np.arange(1, P + 1)).transpose("chain", "draw", "lag")
     post["mu"] = post["Intercept"] / (1 - post["rho"].sum("lag"))
-    return idata
+    return data
 
 
 model = bmb.Model("y ~ lag1 + lag2 + lag3 + lag4", data=lag_df, priors=priors)
 
-idata = model.fit(
+data = model.fit(
     draws=1000,
     tune=1000,
     chains=4,
     target_accept=0.99,
     random_seed=SEED + N
 )
-model.compute_log_likelihood(idata)
-idata = to_ar_params(idata)
-log_lik = idata.log_likelihood.ds.rename({"__obs__": "time"})
-idata["log_likelihood"] = log_lik.assign_coords(time=np.arange(P, N))
+model.compute_log_likelihood(data)
+data = to_ar_params(data)
+log_lik = data.log_likelihood.dataset.rename({"__obs__": "time"})
+data["log_likelihood"] = log_lik.assign_coords(time=np.arange(P, N))
 ```
 
 ## CmdStanPy
@@ -233,7 +258,7 @@ fit = stan_model.sample(
     show_progress=False,
 )
 
-idata = az.from_cmdstanpy(
+data = az.from_cmdstanpy(
     posterior=fit,
     log_likelihood={"y": "log_lik"},
     observed_data={"y": y[P:]},
@@ -245,81 +270,91 @@ idata = az.from_cmdstanpy(
 
 ```{python}
 #| echo: false
-import pymc as pm
-
-with pm.Model(coords=coords) as ar_model:
-    lag_data = pm.Data("lags", lags, dims=("time", "lag"))
-    y_data = pm.Data("y_obs", y[P:], dims="time")
-    mu = pm.StudentT("mu", nu=3, mu=np.median(y), sigma=2.5)
-    rho = pm.Normal("rho", mu=0, sigma=0.5, dims="lag")
-    sigma = pm.HalfStudentT("sigma", nu=3, sigma=2.5)
-    mean = mu + pm.math.dot(lag_data - mu, rho)
-    pm.Normal("y", mu=mean, sigma=sigma, observed=y_data, dims="time")
-
-idata = az.convert_to_datatree("../models/prerun/lfo_cv_00.nc")
+data = az.convert_to_datatree("../models/prerun/lfo_cv_00.nc")
 ```
 
 ```{python}
-az.summary(idata.posterior.ds, var_names=["mu", "rho", "sigma"])
+az.summary(data.posterior.dataset, var_names=["mu", "rho", "sigma"], kind="stats", round_to=2)
 ```
 
-The posterior summary suggests that most of the serial dependence is concentrated in the first two lags, while the third and fourth coefficients are much smaller. Before turning to cross-validation, we make a simple in-sample check by drawing the one-step conditional predictive distribution for each modeled observation using its observed lags.
+The posterior summary shows that most of the serial dependence sits in the first two lags. The first coefficient is close to 1, the second pulls back with about -0.3, and the third and fourth are close to zero.
+
+Before turning to cross-validation, we make a simple in-sample check by drawing the one-step conditional predictive distribution for each modeled observation using its observed lags. We write the conditional mean and a predictive draw as two small functions because the log density and the forecasts later in the chapter need them too.
 
 ```{python}
-#| label: fig-lake-huron-fit
-#| fig-cap: "Posterior mean (line) and 90% predictive intervals (band) of the AR(4) model against the observed water levels (points)"
 import xarray as xr
 
 y_da = xr.DataArray(y, dims=["time"], coords={"time": np.arange(N)})
 lags_da = xr.DataArray(lags, dims=["time", "lag"], coords=coords)
 
-post = idata.posterior
-mean = post["mu"] + xr.dot(lags_da - post["mu"], post["rho"], dim="lag")
+
+def ar_mean(post, y_lags):
+    """Mean of y_t given its four lags for every posterior draw."""
+    return post["mu"] + xr.dot(y_lags - post["mu"], post["rho"], dim="lag")
+
+
+def ar_draw(post, y_lags, rng):
+    """Draw y_t given its four lags for every posterior draw."""
+    mean = ar_mean(post, y_lags)
+    noise = xr.DataArray(rng.standard_normal(mean.shape), dims=mean.dims)
+    return mean + post["sigma"] * noise
+```
+
+```{python}
+#| label: fig-lake-huron-fit
+#| fig-cap: "Posterior predictive mean (line) and 90% predictive intervals (band) of the AR(4) model against the observed water levels (points)"
 rng = np.random.default_rng(SEED)
-noise = xr.DataArray(rng.standard_normal(mean.shape), dims=mean.dims)
-pred = mean + post["sigma"] * noise
+pred = ar_draw(data.posterior, lags_da, rng)
 q05, q95 = pred.quantile([0.05, 0.95], dim=["chain", "draw"])
 
 _, ax = plt.subplots(figsize=(8, 3.5))
 ax.fill_between(years[P:], q05, q95, alpha=0.3)
-ax.plot(years[P:], mean.mean(["chain", "draw"]))
+ax.plot(years[P:], pred.mean(["chain", "draw"]))
 ax.plot(years, y, "o", ms=3, color="black")
 ax.set(xlabel="Year", ylabel="Water level (ft)")
 ```
 
-The conditional predictions in @fig-lake-huron-fit broadly track the observed series and cover most of the measurements. This is useful as a basic model check, but it is not yet a forecasting assessment because every prediction uses a posterior that has already seen the whole series. LFO-CV asks the harder question of how the model performs when it is repeatedly fit using only the history available at each forecast origin.
+The conditional predictions in @fig-lake-huron-fit broadly track the observed series and cover most of the measurements. That is reassuring as a basic model check, but it is not yet a forecasting assessment. Every prediction comes from a posterior that has already seen the whole series, including the year being predicted. LFO-CV asks the harder question of how the model performs when it is repeatedly fit using only the history available at each forecast origin.
 
 ### Preparing the data for LFO-CV
 
-Before calling `lfo_cv()`, we align the groups of the `DataTree` with the original time index. The fitted likelihood begins at the fifth measurement because the first four values are used only as lags, whereas LFO-CV works along the time axis of the full series. We therefore reindex the log-likelihood to all 98 time points and fill the first four positions with zeros. These placeholder values never contribute to the LFO-CV score because our first forecast origin will occur much later. We also store the complete response series in `observed_data`, where the sampling wrapper reads it.
+Before calling `lfo_cv()`, we align the groups of the `DataTree` with the original time index. The fitted likelihood begins at the fifth measurement because the first four values are used only as lags, while LFO-CV works along the time axis of the full series.
+
+So we reindex the log-likelihood to all 98 time points and fill the first four positions with zeros. These placeholder values never contribute to the LFO-CV score because our first forecast origin will occur much later. We also store the complete response series in `observed_data`, where the sampling wrapper reads it.
 
 ```{python}
-idata["log_likelihood"] = idata.log_likelihood.ds.reindex(time=np.arange(N), fill_value=0.0)
-idata["observed_data"] = y_da.to_dataset(name="y")
+data["log_likelihood"] = data.log_likelihood.dataset.reindex(time=np.arange(N), fill_value=0.0)
+data["observed_data"] = y_da.to_dataset(name="y")
 ```
 
 ### PSIS-LOO-CV for comparison
 
-We set $L = 20$, so every forecast is based on at least 20 years of history. Before computing LFO-CV, we also calculate PSIS-LOO-CV over the same set of scored observations, $y_{21}, \ldots, y_{98}$. This baseline is not a genuine forecasting estimate because PSIS-LOO-CV can use observations that occur after the held-out year, but comparing the two makes the effect of respecting temporal order visible.
+With $L = 20$, every forecast is based on at least 20 years of history. Before computing LFO-CV, we also calculate PSIS-LOO-CV over the same set of scored observations, $y_{21}, \ldots, y_{98}$. This baseline is not a forecasting estimate because PSIS-LOO-CV can use observations that occur after the held-out year, but comparing the two makes the effect of respecting temporal order visible.
 
 ```{python}
 L = 20
 
-loo_result = az.loo(idata.sel(time=slice(L, N - 1)), var_name="y")
+loo_result = az.loo(data.sel(time=slice(L, N - 1)), var_name="y")
 loo_result
 ```
 
 ## The sampling wrapper
 
-`lfo_cv()` is intentionally agnostic about how a probabilistic programming library fits a model. What it needs from us are two model-specific operations, refitting the model using the history through a requested cutoff and evaluating future observations under the resulting posterior. ArviZ obtains those operations through a `SamplingWrapper`, the same abstraction used elsewhere for refit-based cross-validation. We will define the two pieces first and then connect them in the wrapper.
+`lfo_cv()` does not need to know how a probabilistic programming library fits a model. What it needs from us are two model-specific operations, refitting the model using the history through a requested cutoff and evaluating future observations under the resulting posterior. ArviZ obtains those operations through a `SamplingWrapper`, the same abstraction used elsewhere for refit-based cross-validation. We will define the two pieces first and then connect them in the wrapper.
 
 A refit only requires fitting the same model to the first `cutoff` observations. With PyMC that means replacing the data containers with the appropriate prefix of the series and sampling again, while Bambi and CmdStanPy fit the model to the shortened data directly.
+
+We also cache the fits because later sections ask for the same cutoffs again. The seed depends only on the cutoff, so a cached fit is the same one we would get by sampling again.
 
 ::: {.panel-tabset group="ppl"}
 ## PyMC
 
 ```{python}
 #| eval: false
+from functools import cache
+
+
+@cache
 def fit_ar(cutoff):
     """Fit the AR(4) model to the first cutoff observations."""
     with ar_model:
@@ -341,10 +376,14 @@ def fit_ar(cutoff):
 
 ```{python}
 #| eval: false
+from functools import cache
+
+
+@cache
 def fit_ar(cutoff):
     """Fit the AR(4) model to the first cutoff observations."""
     model = bmb.Model("y ~ lag1 + lag2 + lag3 + lag4", data=lag_df.iloc[:cutoff - P], priors=priors)
-    idata = model.fit(
+    data = model.fit(
         draws=1000,
         tune=1000,
         chains=4,
@@ -352,12 +391,16 @@ def fit_ar(cutoff):
         random_seed=SEED + cutoff,
         progressbar=False
     )
-    return to_ar_params(idata)
+    return to_ar_params(data)
 ```
 
 ## CmdStanPy
 
 ```{.python}
+from functools import cache
+
+
+@cache
 def fit_ar(cutoff):
     """Fit the AR(4) model to the first cutoff observations."""
     stan_data = {"N": cutoff - P, "P": P, "y": y[P:cutoff], "lags": lags[:cutoff - P], "y_median": y_median}
@@ -377,8 +420,12 @@ def fit_ar(cutoff):
 
 ```{python}
 #| echo: false
+from functools import cache
+
 refits = xr.open_dataset("../models/prerun/lfo_cv_01.nc")
 
+
+@cache
 def fit_ar(cutoff):
     draws = refits.sel(cutoff=cutoff)
     return az.from_dict(
@@ -388,26 +435,25 @@ def fit_ar(cutoff):
     )
 ```
 
-The second ingredient is the pointwise log density. Because the AR(4) likelihood is Gaussian conditional on the four observed lags, we can evaluate it directly from posterior draws of $\mu$, $\rho$, and $\sigma$ for any requested set of time points.
+The second ingredient, the pointwise log density, can be evaluated directly from posterior draws of $\mu$, $\rho$, and $\sigma$ for any requested set of time points, because the AR(4) likelihood is Gaussian conditional on the four observed lags.
 
 ```{python}
-def ar_log_lik(idata, times):
+def ar_log_lik(post, times):
     """Log density of y_t given its four lags for every posterior draw."""
-    post = idata.posterior
-    mean = post["mu"] + xr.dot(lags_da.sel(time=times) - post["mu"], post["rho"], dim="lag")
+    mean = ar_mean(post, lags_da.sel(time=times))
     resid = (y_da.sel(time=times) - mean) / post["sigma"]
     return -0.5 * np.log(2 * np.pi) - np.log(post["sigma"]) - 0.5 * resid ** 2
 ```
 
-The wrapper now connects these pieces to the interface expected by `lfo_cv()`. `sel_observations()` separates the historical training window from observations at and after the forecast origin. `sample()` performs the refit, `get_inference_data()` exposes its posterior, and `log_likelihood__i()` evaluates the excluded observations under that posterior.
+The wrapper now connects these pieces to the interface expected by `lfo_cv()`. `sel_observations()` separates the historical training window from the observations that come after the forecast origin. `sample()` performs the refit, `get_inference_data()` exposes its posterior, and `log_likelihood__i()` evaluates the excluded observations under that posterior.
 
-`log_likelihood__i()` must return one value for every observation from the forecast origin to the end of the series, not only the next $M$ forecasted values, because PSIS-LFO-CV constructs the importance ratios from all observations accumulated since the most recent refit. `lfo_cv()` enforces this for both `method="exact"` and `method="approx"` and raises an error if the returned block is shorter.
+It is easy to miss that `log_likelihood__i()` must return one value for every observation after the forecast origin, all the way to the end of the series, and not only the next $M$ forecasted values. PSIS-LFO-CV needs them all because it constructs the importance ratios from the observations accumulated since the most recent refit. `lfo_cv()` enforces this for both `method="exact"` and `method="approx"` and raises an error if the returned block is shorter.
 
 ```{python}
 class LakeHuronWrapper(az.SamplingWrapper):
-    def __init__(self, idata):
-        super().__init__(model=None, idata_orig=idata)
-        self.y = idata.observed_data["y"]
+    def __init__(self, data):
+        super().__init__(model=None, idata_orig=data)
+        self.y = data.observed_data["y"]
 
     def sel_observations(self, idx):
         cutoff = idx[0]
@@ -420,22 +466,22 @@ class LakeHuronWrapper(az.SamplingWrapper):
         return fitted_model
 
     def log_likelihood__i(self, excluded_obs, idata__i):
-        return ar_log_lik(idata__i, excluded_obs["time"].values)
+        return ar_log_lik(idata__i.posterior, excluded_obs["time"].values)
 ```
 
 ## One-step-ahead predictions
 
-We begin with a forecast horizon of one, the 1-SAP case. At each origin the model is asked to score only the next observation, so each pointwise contribution corresponds to a single year rather than a block of future years. This is also the cleanest setting in which to compare the PSIS approximation with exact refitting.
+We begin with a forecast horizon of one, the 1-SAP case, where the question at every origin is simply what next year's level will be. With each pointwise contribution corresponding to a single year rather than a block of future years, this is also the cleanest setting in which to compare the PSIS approximation with exact refitting.
 
 ### Exact LFO-CV
 
-We first run the exact calculation to establish a benchmark for the approximation. With `method="exact"`, `lfo_cv()` fits a new posterior at every forecast origin from $L$ through $N - 1$. For this series, that means 78 separate fits.
+To have a benchmark for the approximation, we first run the exact calculation by brute force. With `method="exact"`, `lfo_cv()` fits a new posterior at every forecast origin from $L$ through $N - 1$, a total of 78 separate fits for this series.
 
 ```{python}
 #| warning: false
 lfo_exact_1sap = az.lfo_cv(
-    idata,
-    LakeHuronWrapper(idata),
+    data,
+    LakeHuronWrapper(data),
     min_observations=L,
     forecast_horizon=1,
     var_name="y",
@@ -446,7 +492,9 @@ lfo_exact_1sap = az.lfo_cv(
 lfo_exact_1sap
 ```
 
-Here the reported number of observations is the number of forecast origins, not the length of the original series. The one-step LFO-CV ELPD is about -92.0, compared with about -88.3 for PSIS-LOO-CV. PSIS-LOO-CV is allowed to condition on nearly the entire series, including years that occur after the held-out observation, whereas LFO-CV only has access to the past. We should therefore expect PSIS-LOO-CV to look somewhat more optimistic for this forecasting task.
+The summary counts 78 forecast origins, not the 98 observations of the original series. It also reports `p_lfo`, which is built like `p_loo` as the log predictive density of the same observations under the full-data posterior minus the LFO-CV estimate.
+
+The one-step LFO-CV ELPD is about -92.0, compared with about -88.3 for PSIS-LOO-CV. PSIS-LOO-CV is allowed to condition on nearly the entire series, including years that occur after the held-out observation, whereas LFO-CV only has access to the past. So we should expect PSIS-LOO-CV to look more optimistic for this forecasting task, and it does, by about 3.7.
 
 ### Approximate LFO-CV with PSIS
 
@@ -457,8 +505,8 @@ We can now ask how many of those 78 fits PSIS allows us to avoid. Setting `metho
 k_thres = 0.7
 
 lfo_approx_1sap = az.lfo_cv(
-    idata,
-    LakeHuronWrapper(idata),
+    data,
+    LakeHuronWrapper(data),
     min_observations=L,
     forecast_horizon=1,
     var_name="y",
@@ -470,51 +518,67 @@ lfo_approx_1sap = az.lfo_cv(
 lfo_approx_1sap
 ```
 
-The `refits` attribute records the forecast origins where a fresh posterior was required.
+The summary already tells us that PSIS asked for only two additional refits. To see where they happened, we look at the `refits` attribute.
 
 ```{python}
 lfo_approx_1sap.refits
 ```
 
-PSIS-LFO-CV needs only two additional refits, at forecast origins 42 and 60, after the initial fit at $L = 20$, so three posterior fits replace the 78 used by exact LFO-CV. Forecasts at the refit origins are exact because a new posterior is already being sampled there. At every other origin, the final Pareto-$k$ value stays below $0.7$, and @fig-lfo-khat-1sap shows that only a handful approach the 0.5 to 0.6 range.
+The two refits came at forecast origins 42 and 60. Together with the initial fit at $L = 20$, that makes three posterior fits doing the work of the 78 that exact LFO-CV needed. Forecasts at the refit origins are exact because a new posterior is already being sampled there. The Pareto-$k$ values stored for those two origins are the ones that crossed the threshold and triggered the refits.
+
+At every other origin, the Pareto-$k$ values stay below $0.6$. @fig-lfo-khat-1sap shows that only four of them, all shortly before the second refit, exceed $0.5$. The horizontal axis of the figure counts the forecast origins from the first one at $L$, while the labels on the two refits are the origins themselves.
 
 ```{python}
 #| label: fig-lfo-khat-1sap
-#| fig-cap: "Pareto-$k$ estimates for the approximate one-step-ahead predictions, with no estimate at the initial fit or the two refit origins because a fresh posterior is sampled there"
-az.plot_khat(lfo_approx_1sap, threshold=k_thres);
+#| fig-cap: "Pareto-$k$ estimates for the approximate one-step-ahead predictions, where the line marks the threshold, the two labeled values exceeded it and triggered the refits, and the initial fit has no estimate"
+az.plot_khat(
+    lfo_approx_1sap,
+    threshold=k_thres,
+    hline_values=[k_thres],
+    visuals={"hlines": True},
+);
 ```
 
-The aggregate PSIS-LFO-CV ELPD, about -92.3, is very close to the exact result despite using only three fits. The pointwise comparison in @fig-lfo-1sap tells the same story, with the approximate contributions staying close to the diagonal rather than hiding a few large errors behind a similar total.
+Saving 75 fits is only worth it if the answer holds up, and it does. The aggregate PSIS-LFO-CV ELPD, about -92.3, is very close to the exact result. The approximate pointwise contributions in @fig-lfo-1sap also stay close to the diagonal, so the similar total is not hiding a few large errors. We put the plot in a small function so that we can draw the same comparison for later results.
 
 ```{python}
 #| label: fig-lfo-1sap
 #| fig-cap: "Exact versus approximate pointwise ELPD values for one-step-ahead predictions"
-_, ax = plt.subplots(figsize=(5, 5))
-lims = [lfo_exact_1sap.elpd_i.min() - 0.3, lfo_exact_1sap.elpd_i.max() + 0.3]
-ax.plot(lims, lims, color="gray")
-ax.plot(lfo_approx_1sap.elpd_i, lfo_exact_1sap.elpd_i, "o", ms=4)
-ax.set(xlabel="Approximate ELPD", ylabel="Exact ELPD")
+def plot_exact_vs_approx(exact, approx, name):
+    """Plot exact against approximate pointwise values around the identity line."""
+    _, ax = plt.subplots(figsize=(5, 5))
+    lims = [exact.min() - 0.3, exact.max() + 0.3]
+    ax.plot(lims, lims, color="gray")
+    ax.plot(approx, exact, "o", ms=4)
+    ax.set(xlabel=f"Approximate {name}", ylabel=f"Exact {name}")
+
+
+plot_exact_vs_approx(lfo_exact_1sap.elpd_i, lfo_approx_1sap.elpd_i, "ELPD")
 ```
 
-The maximum and mean absolute pointwise differences give a numerical summary of the same comparison.
+We can put numbers on what the figure shows with the largest and the average absolute difference between the two sets of pointwise values.
 
 ```{python}
 diff_1sap = np.abs(lfo_approx_1sap.elpd_i - lfo_exact_1sap.elpd_i)
-print(f"Max diff:  {diff_1sap.max().item():.2f}")
-print(f"Mean diff: {diff_1sap.mean().item():.3f}")
+print(f"Max diff:  {diff_1sap.max():.2f}")
+print(f"Mean diff: {diff_1sap.mean():.3f}")
 ```
+
+The worst origin is off by about 0.1 and a typical one by about 0.01, on pointwise values that range from about -0.4 down to -5.2.
 
 ## Four-step-ahead predictions
 
-We now increase the forecast horizon to four years, the 4-SAP case. The mechanics of `lfo_cv()` do not change, but each forecast origin now contributes the joint log predictive density of four consecutive observations. The PSIS weights are determined by how far the current training posterior has moved from the most recent refit, not by the forecast horizon. For the same sequence of origins, we therefore expect the refit schedule to remain unchanged even though the quantity being scored is different.
+One year ahead is a modest ask, so we now stretch the forecast horizon to four years, the 4-SAP case. The mechanics of `lfo_cv()` do not change, but each forecast origin now contributes the joint log predictive density of four consecutive observations.
+
+The PSIS weights are determined by how far the current training posterior has moved from the most recent refit, not by the forecast horizon. For the same sequence of origins, we expect the refit schedule to stay the same even though the quantity being scored is different.
 
 ```{python}
 #| warning: false
 M = 4
 
 lfo_exact_4sap = az.lfo_cv(
-    idata,
-    LakeHuronWrapper(idata),
+    data,
+    LakeHuronWrapper(data),
     min_observations=L,
     forecast_horizon=M,
     var_name="y",
@@ -525,13 +589,13 @@ lfo_exact_4sap = az.lfo_cv(
 lfo_exact_4sap
 ```
 
-The approximate computation uses the same threshold as before.
+For the approximate computation we keep the same threshold as before.
 
 ```{python}
 #| warning: false
 lfo_approx_4sap = az.lfo_cv(
-    idata,
-    LakeHuronWrapper(idata),
+    data,
+    LakeHuronWrapper(data),
     min_observations=L,
     forecast_horizon=M,
     var_name="y",
@@ -543,56 +607,245 @@ lfo_approx_4sap = az.lfo_cv(
 lfo_approx_4sap
 ```
 
-Because four future observations must remain after each origin, the final usable origin is observation 94. This leaves 75 forecast origins in total. As expected, the approximate calculation requests new fits at the same origins as in the one-step case.
+Because four future observations must remain after each origin, the final usable origin is observation 94, which leaves 75 forecast origins in total. As expected, the approximate calculation requests new fits at the same origins as in the one-step case.
 
 ```{python}
 lfo_approx_4sap.refits
 ```
 
-The four-step PSIS-LFO-CV ELPD remains close to the exact value, but the pointwise agreement is visibly looser in @fig-lfo-4sap than it was for one-step prediction. A longer block gives more opportunity for small differences in predictive density to accumulate. This is especially relevant for autoregressive models, where predictions later in a block depend on the treatment of earlier values, and @burkner_2020 discuss this behavior in more detail.
+The Pareto-$k$ values in @fig-lfo-khat-4sap are also the ones we saw in @fig-lfo-khat-1sap, up to the last three origins that the longer horizon drops.
+
+```{python}
+#| label: fig-lfo-khat-4sap
+#| fig-cap: "Pareto-$k$ estimates for the approximate four-step-ahead predictions, which equal the one-step estimates at every shared forecast origin"
+az.plot_khat(
+    lfo_approx_4sap,
+    threshold=k_thres,
+    hline_values=[k_thres],
+    visuals={"hlines": True},
+);
+```
+
+The four-step PSIS-LFO-CV ELPD remains close to the exact value. The pointwise values in @fig-lfo-4sap stay near the diagonal too, if a little less tightly than they did for one-step prediction.
 
 ```{python}
 #| label: fig-lfo-4sap
 #| fig-cap: "Exact versus approximate pointwise ELPD values for four-step-ahead predictions"
-_, ax = plt.subplots(figsize=(5, 5))
-lims = [lfo_exact_4sap.elpd_i.min() - 0.3, lfo_exact_4sap.elpd_i.max() + 0.3]
-ax.plot(lims, lims, color="gray")
-ax.plot(lfo_approx_4sap.elpd_i, lfo_exact_4sap.elpd_i, "o", ms=4)
-ax.set(xlabel="Approximate ELPD", ylabel="Exact ELPD")
+plot_exact_vs_approx(lfo_exact_4sap.elpd_i, lfo_approx_4sap.elpd_i, "ELPD")
 ```
 
 ```{python}
 diff_4sap = np.abs(lfo_approx_4sap.elpd_i - lfo_exact_4sap.elpd_i)
-print(f"Max diff:  {diff_4sap.max().item():.2f}")
-print(f"Mean diff: {diff_4sap.mean().item():.3f}")
+print(f"Max diff:  {diff_4sap.max():.2f}")
+print(f"Mean diff: {diff_4sap.mean():.3f}")
 ```
+
+The mean absolute difference is about 0.03, against about 0.01 for one-step predictions, while the largest difference is nearly unchanged. With four log densities in each pointwise value, small differences in predictive density have more opportunity to accumulate.
+
+@burkner_2020 make the same observation, that the approximation becomes more variable in absolute ELPD units as $M$ grows. The loo vignette reports a larger gap than ours for this example and attributes it to later predictions in a block depending on earlier predicted values. Whether they do is a choice about how a block is scored, which is the subject of the next section.
 
 ## Two ways to score a block of predictions
 
-There is a modeling choice hidden inside every $M$-step score for $M > 1$. The chain rule factorizes the joint predictive density of a block into one term per observation,
+A four-step score involves a choice that a one-step score does not. When we predict the second, third, and fourth observations of a block, the mean of our AR(4) model depends on the observations just before them, and some of those are inside the block. We can plug in their observed values, or we can plug in values simulated from the model, as a forecaster standing at the origin would have to.
+
+The two choices lead to different ELPD values. In this section we look at both, see which one `lfo_cv()` uses, and explain why our four-step results differ from those in the loo vignette. We start from the chain rule, which factorizes the joint predictive density of a block into one term per observation,
 
 $$
 p(y_{i+1:M} \mid y_{1:i}, \theta) = \prod_{m=1}^{M} p(y_{i+m} \mid y_{1:i+m-1}, \theta),
 $$
 
-and for our AR(4) model each factor is the normal density with mean $\mu + \sum_{k} \rho_k (y_{i+m-k} - \mu)$. Every lag in that mean is an observed value, including the lags that fall inside the block once $m > 1$. This is what `lfo_cv()` computes. For each posterior draw it sums the four conditional log densities of the observed block, and the pointwise ELPD is the log average over draws, or the weighted average when PSIS weights are in play. We refer to this as the conditional convention, since the block is scored exactly as the model's joint density of what was actually observed.
+and for our AR(4) model each factor is the normal density with mean $\mu + \sum_{k} \rho_k (y_{i+m-k} - \mu)$. Every lag in that mean is an observed value, including the lags that fall inside the block once $m > 1$.
 
-Other software scores the block differently. `brms`, for example, treats the held-out responses as missing when computing `log_lik(fit, newdata, oos = oos)` and imputes them with posterior predictive draws inside the AR recursion. Writing $\tilde{y}^{(s)}_{i+1:i+m-1}$ for the values simulated from draw $\theta^{(s)}$ up to step $m$, the block is scored as
+This is what `lfo_cv()` computes, summing the four conditional log densities of the observed block for each posterior draw. The pointwise ELPD is then the log of the block density averaged over draws, or of its weighted average when PSIS weights are in play. We refer to this as the conditional convention, since the block is scored as the model's joint density of what was observed.
+
+Other software, `brms` for example, scores the block differently by treating the held-out responses as missing when computing `log_lik(fit, newdata, oos = oos)` and imputing them with posterior predictive draws inside the AR recursion. Writing $\tilde{y}^{(s)}_{i+1:i+m-1}$ for the values simulated from draw $\theta^{(s)}$ up to step $m$, the block is scored as
 
 $$
 p(y_{i+1:M} \mid y_{1:i}) \approx \frac{1}{S} \sum_{s=1}^S \prod_{m=1}^{M} p\big(y_{i+m} \mid y_{1:i}, \tilde{y}^{(s)}_{i+1:i+m-1}, \theta^{(s)}\big).
 $$
 
-Later observations in the block are evaluated against means built from simulated rather than observed lags, so the predictive uncertainty compounds along the forecast path in the same way it would for a genuine forecast issued at the origin. We refer to this as the forecasting convention. For this series it produces much lower ELPD values, roughly -405 for exact 4-SAP and -409 for PSIS-LFO-CV, compared with -349.6 and -350.9 under the conditional convention.
+Later observations in the block are evaluated against means built from simulated rather than observed lags, so the predictive uncertainty compounds along the forecast path. We refer to this as the forecasting convention, since the block is scored the way a forecast issued at the origin would be.
 
-The two conventions agree whenever $M = 1$, since there are no simulated lags, and for any model whose likelihood does not depend on lagged responses. For $M > 1$ in autoregressive models they answer different questions. The conditional convention asks how well the model explains the joint outcome of the block, while the forecasting convention asks how well a forecast issued at the origin would have fared. Both are legitimate, but their ELPD values should not be compared with each other. The forecasting convention can be reproduced with `lfo_cv()` for exact LFO-CV by simulating the block inside `log_likelihood__i()`, but it cannot be combined with the PSIS approximation, because the importance ratios need the conditional densities of the observed series.
+The loo vignette uses this convention and reports much lower four-step ELPD values for this series, about -405.5 for exact LFO-CV and -409.1 for PSIS-LFO-CV, compared with our -349.6 and -350.9 under the conditional convention.
+
+The two conventions agree whenever $M = 1$, since there are no simulated lags, and for any model whose likelihood does not depend on lagged responses. For $M > 1$ in autoregressive models they answer different questions. The conditional convention asks how well the model explains the joint outcome of the block, while the forecasting convention asks how well a forecast issued at the origin would have fared. Both are legitimate, but their ELPD values should not be compared with each other.
+
+Which convention we get from `lfo_cv()` is decided entirely by what `log_likelihood__i()` returns. With `method="exact"` every forecast origin has its own fit and its own call to `log_likelihood__i()`, so we could simulate the lags inside that method, starting from the origin, and reproduce the forecasting convention.
+
+With `method="approx"` this no longer works, because one call has to serve two purposes. `lfo_cv()` asks for the log-likelihood once per fit, for every remaining observation, and then reuses those values at each later origin. The same value that enters the block of one origin enters the importance ratios a few origins later, where it has to be a density conditional on the observed lags. A value cannot be computed from simulated lags for one use and from observed lags for the other.
+
+The loo vignette gets around this by calling `log_lik()` again at every origin and telling `brms` each time which observations are out of sample, a per-origin step that `lfo_cv()` does not have for the log score.
+
+Adding `posterior_predictive__i()` to the wrapper does not change this either, since `lfo_cv()` never calls it and predictive draws are not densities. `lfo_score()` does call it, once per origin, which is why scores computed from predictive draws can follow the forecasting convention together with PSIS.
+
+## Scoring forecast trajectories with CRPS
+
+A common alternative to the log score for judging a forecast is the continuous ranked probability score (CRPS) [@gneiting_2007]. It needs only draws from the predictive distribution and is expressed in the units of the data, which for us means feet of water. For a predictive distribution $F$ and an observed value $y$ it is defined as
+
+$$
+\text{CRPS}(F, y) = \mathbb{E}|X - y| - \frac{1}{2} \mathbb{E}|X - X'|,
+$$
+
+where $X$ and $X'$ are independent draws from $F$. The first term measures how far the draws fall from the observation. The second subtracts half of the typical distance between two draws, which keeps the score from rewarding overconfident forecasts. For a point forecast the second term vanishes and the CRPS is the absolute error. In that sense, the CRPS is the absolute error generalized to a full predictive distribution.
+
+Because CRPS values scale with the spread of the predictive distribution, forecasts made with more uncertainty weigh more in an average. The scaled CRPS (SCRPS) of @bolin_2023 removes that dependence,
+
+$$
+\text{SCRPS}(F, y) = -\frac{\mathbb{E}|X - y|}{\mathbb{E}|X - X'|} - \frac{1}{2} \log \mathbb{E}|X - X'|.
+$$
+
+ArviZ reports both scores so that larger values are better, as with the ELPD, and therefore returns the CRPS with its sign flipped.
+
+`lfo_score()` computes these scores with the same LFO-CV machinery as `lfo_cv()`, including the PSIS approximation. Besides the methods we already wrote, `lfo_score()` also calls `posterior_predictive__i()` to obtain predictive draws for the block of $M$ observations that follows each forecast origin.
+
+For an autoregressive model those draws should be forecast trajectories. Each trajectory starts from the observed values just before the block and then feeds its own simulated values back in as lags. With draws of this kind, `lfo_score()` follows the forecasting convention from the previous section.
+
+```{python}
+def ar_forecast(post, times, rng):
+    """Simulate y at times for every posterior draw, starting from the observed lags."""
+    # lag k holds the observation k steps before the block
+    recent = y_da.sel(time=times[0] - post["lag"]).drop_vars("time")
+    path = []
+    for _ in times:
+        y_new = ar_draw(post, recent, rng)
+        path.append(y_new)
+        # the simulated value becomes lag 1 of the next step
+        recent = recent.shift(lag=1).fillna(y_new)
+    return xr.concat(path, dim="time").assign_coords(time=times)
+```
+
+There are two details in this function that matter for any wrapper. The first is that the lags before the block are read from the observed series and not from the data used in the fit, because with PSIS the posterior we are handed may have been fit several origins earlier. The second is that the result keeps the `chain` and `draw` dimensions of the posterior, with one trajectory per posterior draw, because the PSIS weights are applied draw by draw.
+
+Since `posterior_predictive__i()` is the only new method, we extend the wrapper we already have.
+
+```{python}
+class LakeHuronForecastWrapper(LakeHuronWrapper):
+    def __init__(self, data):
+        super().__init__(data)
+        self.rng = np.random.default_rng(SEED)
+
+    def posterior_predictive__i(self, excluded_obs, idata__i):
+        return ar_forecast(idata__i.posterior, excluded_obs["time"].values, self.rng)
+```
+
+Before scoring anything, let's look at the forecasts themselves. For @fig-lfo-forecast we take the fit at every fourth forecast origin and simulate the following four years from it.
+
+```{python}
+#| label: fig-lfo-forecast
+#| fig-cap: "Mean (lines) and 90% intervals (bands) of four-step-ahead forecast trajectories from a fit at the start of each block, against the observed water levels (points)"
+rng = np.random.default_rng(SEED)
+
+_, ax = plt.subplots(figsize=(8, 3.5))
+for origin in range(L, N - M + 1, M):
+    times = np.arange(origin, origin + M)
+    draws = ar_forecast(fit_ar(origin).posterior, times, rng)
+    q05, q95 = draws.quantile([0.05, 0.95], dim=["chain", "draw"])
+    ax.fill_between(years[times], q05, q95, alpha=0.3, color="C0")
+    ax.plot(years[times], draws.mean(["chain", "draw"]), color="C0")
+ax.plot(years, y, "o", ms=3, color="black")
+ax.set(xlabel="Year", ylabel="Water level (ft)")
+```
+
+Every band starts narrow and widens over its block as the uncertainty in the simulated lags accumulates, something the in-sample bands of @fig-lake-huron-fit never do. Next we score these four-step forecasts, first with a refit at every origin and then with PSIS.
+
+```{python}
+#| warning: false
+crps_exact = az.lfo_score(
+    data,
+    LakeHuronForecastWrapper(data),
+    min_observations=L,
+    forecast_horizon=M,
+    kind="crps",
+    var_name="y",
+    method="exact",
+    pointwise=True,
+)
+
+crps_approx = az.lfo_score(
+    data,
+    LakeHuronForecastWrapper(data),
+    min_observations=L,
+    forecast_horizon=M,
+    kind="crps",
+    var_name="y",
+    method="approx",
+    k_threshold=k_thres,
+    pointwise=True,
+)
+
+print(f"Exact:  {crps_exact.mean:.3f} (SE {crps_exact.se:.3f})")
+print(f"Approx: {crps_approx.mean:.3f} (SE {crps_approx.se:.3f})")
+```
+
+`lfo_score()` returns a namedtuple with the mean score over forecast origins and its standard error, where the score of an origin is the sum of the CRPS values of the $M$ observations in its block. The ELPD from `lfo_cv()`, by contrast, is a sum over origins.
+
+The exact and approximate means differ only in the third decimal, far less than their standard error of about 0.17. Once again, the approximate computation needs only two refits.
+
+```{python}
+crps_approx.refits
+```
+
+The refit schedule matches the one from `lfo_cv()` because the Pareto-$k$ values come from the same importance ratios, which `lfo_score()` still builds from `log_likelihood__i()`. Only the quantity the resulting weights are applied to has changed, from the density of the block to the simulated trajectories. Because the weights and the scored quantity come from different wrapper methods, the forecasting convention works with PSIS here. @fig-lfo-crps compares the two sets of scores origin by origin.
+
+```{python}
+#| label: fig-lfo-crps
+#| fig-cap: "Exact versus approximate pointwise CRPS values for four-step-ahead forecasts"
+plot_exact_vs_approx(crps_exact.pointwise, crps_approx.pointwise, "CRPS")
+```
+
+```{python}
+diff_crps = np.abs(crps_approx.pointwise - crps_exact.pointwise)
+print(f"Max diff:  {diff_crps.max():.2f}")
+print(f"Mean diff: {diff_crps.mean():.3f}")
+```
+
+The points stay close to the diagonal, and the differences are small next to scores that range from about -0.9 to -7.6. Since we created both wrappers with the same seed, the two runs simulate with the same noise. What separates them is only the posterior draws and their weights.
+
+Because the CRPS is in feet, we can read the scores directly. A value of about -2.61 for a four-year block is about 0.65 ft per forecasted year. Running `lfo_score()` with a one-step horizon gives us something to compare that with. Here we leave `method` at its default, which is the PSIS approximation with a threshold of $0.7$.
+
+```{python}
+#| warning: false
+az.lfo_score(
+    data,
+    LakeHuronForecastWrapper(data),
+    min_observations=L,
+    forecast_horizon=1,
+    var_name="y",
+    round_to=2,
+)
+```
+
+One-step forecasts cost about 0.44 ft per year. Forecasting four years ahead is harder, and scoring forecast trajectories makes that visible. The conditional log score from `lfo_cv()` shows no such penalty because every observation in a block is still predicted from its observed lags. Dividing the exact ELPD values by the number of scored observations gives about -1.18 per observation for one-step predictions and -1.17 for four-step predictions.
+
+If we prefer the scaled version, switching to the SCRPS only requires changing `kind`.
+
+```{python}
+#| warning: false
+az.lfo_score(
+    data,
+    LakeHuronForecastWrapper(data),
+    min_observations=L,
+    forecast_horizon=M,
+    kind="scrps",
+    var_name="y",
+    round_to=2,
+)
+```
+
+The SCRPS is no longer in feet, so this number means little on its own and is mostly useful for comparing models scored on the same forecast origins. In our four-step blocks the later years have wider predictive distributions and so larger CRPS contributions. The SCRPS keeps those years from dominating the comparison.
 
 ## Practical considerations
 
-The minimum training size $L$ is part of the predictive question, not just a computational setting. It should be large enough that a forecast is scientifically meaningful, but every observation used to build that initial history is excluded from the LFO-CV score. Increasing $L$ therefore trades a more mature initial fit for fewer forecast origins and greater uncertainty in the overall ELPD estimate.
+Among the decisions that LFO-CV leaves to us, the first is the minimum training size $L$, which is part of the predictive question. It should be large enough that a forecast is scientifically meaningful, but every observation used to build that initial history is excluded from the LFO-CV score. Increasing $L$ trades a more mature initial fit for fewer forecast origins and greater uncertainty in the overall ELPD estimate.
 
-The Pareto threshold controls a different tradeoff. The default value of $0.7$ is supported by the simulations in @burkner_2020 and usually avoids unnecessary refits. Lowering it to a value such as $0.6$ is more conservative and costs a few extra refits, although @burkner_2020 found no accuracy gain from thresholds below $0.7$ in their simulations. If PSIS-LFO-CV needs a new fit at more than half of the forecast origins, `lfo_cv()` warns that the approximation is providing little computational advantage. In that situation, exact LFO-CV may be the simpler choice.
+For the Pareto threshold, the default value of $0.7$ is supported by the simulations in @burkner_2020 and usually avoids unnecessary refits. Lowering it to a value such as $0.6$ is more conservative and costs a few extra refits, although @burkner_2020 found no accuracy gain from thresholds below $0.7$ in their simulations.
 
-The forecast horizon also determines the unit being scored. Each element of `elpd_i` is the joint log predictive density for one $M$-observation block identified by its forecast origin. Changing $M$ changes that quantity, and changing $L$ changes which origins are included. Results with different values of $M$ or $L$ are therefore not on the same footing. For the same reason, `compare()` does not combine LFO-CV results with ordinary PSIS-LOO-CV results. When comparing several time series models, use the same $L$, forecast horizon, and scoring convention for all of them.
+If PSIS-LFO-CV needs a new fit at more than half of the forecast origins, `lfo_cv()` warns that the approximation may be unreliable and suggests `method="exact"`. PSIS is saving little computation at that point anyway, so exact LFO-CV may be the simpler choice.
 
-LFO-CV is useful when the prediction task itself is ordered in time, and PSIS makes that validation strategy practical when successive training posteriors are similar enough to reuse. The Pareto-$k$ values are what let us take advantage of that similarity without assuming it blindly. We reuse the current fit while the approximation is reliable and refit when it is not.
+The forecast horizon also determines the unit being scored. Each element of `elpd_i` is the joint log predictive density for one $M$-observation block identified by its forecast origin. Changing $M$ changes that quantity, and changing $L$ changes which origins are included. Results with different values of $M$ or $L$ are therefore not on the same footing.
+
+For the same reason, `compare()` accepts LFO-CV results only alongside other LFO-CV results computed with the same $L$ and forecast horizon. It will not combine them with ordinary PSIS-LOO-CV results either. When comparing several time series models, we should also keep the scoring convention the same for all of them.
+
+The choice of score is part of the question as well. The ELPD from `lfo_cv()` uses the same log score as PSIS-LOO-CV and rewards a model for placing high density on what happened. The CRPS from `lfo_score()` is easier to communicate because it is on the scale of the data. It is also less sensitive to how the tails of the predictive distribution are shaped. For horizons longer than one step in models with lagged responses, the two functions also differ in convention, so they describe different forecasting tasks.
+
+LFO-CV is useful when the prediction task itself is ordered in time. PSIS makes that validation strategy practical when successive training posteriors are similar enough to reuse. The Pareto-$k$ values let us take advantage of that similarity without assuming it blindly. We reuse the current fit while the approximation is reliable and refit when it is not. For the one-step forecasts of Lake Huron, that meant three posterior fits in place of 78 and nearly the same answer.
