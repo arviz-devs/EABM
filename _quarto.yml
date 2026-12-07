@@ -17,6 +17,7 @@ book:
     use ArviZ with PyMC, Stan, and other probabilistic programming
     languages.
   repo-url: https://github.com/arviz-devs/EABM
+  repo-actions: [edit, issue]
   author:
     - name: Osvaldo A. Martin 
       url: https://aloctavodia.github.io/
@@ -81,9 +82,9 @@ book:
         text: github
         menu:
           - text: source
-            url:  https://github.com/arviz-devs/Exploratory-Analysis-of-Bayesian-Models
+            url:  https://github.com/arviz-devs/EABM
           - text: issues
-            url:  https://github.com/arviz-devs/Exploratory-Analysis-of-Bayesian-Models/issues/new
+            url:  https://github.com/arviz-devs/EABM/issues/new
       - icon: coin
         href: https://numfocus.org/donate-to-arviz 
         text: donations
@@ -96,7 +97,6 @@ format:
     code-line-numbers: true
     number-sections: true
     number-offset: -1
-    google-scholar: true
     twitter-card: true
 
 theme:
@@ -106,5 +106,13 @@ theme:
 bibliography: references.bib
 
 citation:
+  type: book
+  title: "Exploratory Analysis of Bayesian Models"
+  author:
+    - name: Osvaldo A. Martin
+    - name: Oriol Abril-Pla
+    - name: Jordan Deklerk
+  issued: 2025
+  publisher: Zenodo
   doi: "10.5281/zenodo.15127548"
   url: https://arviz-devs.github.io/EABM/

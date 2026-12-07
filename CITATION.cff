@@ -1,0 +1,46 @@
+cff-version: 1.2.0
+message: "If you use this book, please cite it as below."
+type: software
+title: "Exploratory Analysis of Bayesian Models"
+abstract: >-
+  An online book about exploratory analysis of Bayesian models and Bayesian
+  workflow: prior elicitation, predictive checks, MCMC diagnostics, sensitivity
+  analysis, PSIS-LOO-CV model comparison, variable selection and communicating
+  results, with examples using ArviZ.
+authors:
+  - family-names: Martin
+    given-names: Osvaldo A.
+    orcid: "https://orcid.org/0000-0001-7419-8978"
+    affiliation: Aalto University
+  - family-names: Abril-Pla
+    given-names: Oriol
+    orcid: "https://orcid.org/0000-0002-1847-9481"
+  - family-names: Deklerk
+    given-names: Jordan
+doi: 10.5281/zenodo.15127548
+url: "https://arviz-devs.github.io/EABM/"
+repository-code: "https://github.com/arviz-devs/EABM"
+license: CC-BY-NC-4.0
+keywords:
+  - Bayesian statistics
+  - Bayesian workflow
+  - ArviZ
+  - MCMC diagnostics
+  - model comparison
+  - prior elicitation
+  - probabilistic programming
+preferred-citation:
+  type: book
+  title: "Exploratory Analysis of Bayesian Models"
+  authors:
+    - family-names: Martin
+      given-names: Osvaldo A.
+    - family-names: Abril-Pla
+      given-names: Oriol
+    - family-names: Deklerk
+      given-names: Jordan
+  year: 2025
+  publisher:
+    name: Zenodo
+  doi: 10.5281/zenodo.15127548
+  url: "https://arviz-devs.github.io/EABM/"
