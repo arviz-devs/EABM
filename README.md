@@ -32,17 +32,15 @@ If you want to cite this online book in your research. The following citation is
 
 You can use the following BibTeX entry:
 
-```
-@book{eabm_2025,
-  author       = {Osvaldo A Martin and Oriol Abril-Pla and Jordan Deklerk},
-  title        = {Exploratory analysis of Bayesian models},
-  month        = feb,
-  year         = 2026,
-  publisher    = {Zenodo},
-  version      = {v0.4.0},
-  doi          = {10.5281/zenodo.15127548},
-  url          = {https://doi.org/10.5281/zenodo.15127548},
-                  },
+```bibtex
+@book{eabm,
+  author    = {Martin, Osvaldo A. and Abril-Pla, Oriol and Deklerk, Jordan},
+  title     = {Exploratory Analysis of Bayesian Models},
+  year      = {2025},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.15127548},
+  url       = {https://arviz-devs.github.io/EABM/}
+}
 ```
 
 ## Donations
