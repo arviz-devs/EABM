@@ -777,7 +777,7 @@ $$
 
 The covariance term is crucial and often overlooked in practice. When models make similar predictions for most observations, which is common when comparing related models, the predictions are highly correlated, making $\operatorname{Cov}(\operatorname{elpd}_A, \operatorname{elpd}_B)$ large and positive. This correlation dramatically reduces the variance of the difference compared to naively summing individual variances.
 
-This is why using a common subsample across models is essential. Different random subsamples lose this correlation and fail to capture the variance reduction, whereas the same subsample preserves the correlation structure and accurately estimates both $\operatorname{elpd}_D$ and its much smaller variance, for an exmple see @sec-sec-model-comparison-large-data.
+This is why using a common subsample across models is essential. Different random subsamples lose this correlation and fail to capture the variance reduction, whereas the same subsample preserves the correlation structure and accurately estimates both $\operatorname{elpd}_D$ and its much smaller variance, for an exmple see @sec-model-comparison-large-data.
 
 ### Previous approaches and practical limitations
 
