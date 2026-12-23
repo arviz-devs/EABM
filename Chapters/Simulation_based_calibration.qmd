@@ -126,7 +126,7 @@ We can simplify this expression by noticing that
 
 $$p_{\text{post}}(\theta^{\star} \mid y^{\star}, \theta^{\star\star}) = p_{\text{post}}(\theta^{\star} \mid y^{\star})$$,
 
-because $\theta^{\star\star}$ provides no additional information once $ y^{\star}$ is known. Thus, we have:
+because $\theta^{\star\star}$ provides no additional information once $y^{\star}$ is known. Thus, we have:
 
 $$
 p_{\text{SBC}}(y^{\star}, \theta^{\star}, \theta^{\star\star}) = p_{\text{prior}}(\theta^{\star\star}) \: p_{\text{obs}}(y^{\star} \mid \theta^{\star\star}) \: p_{\text{post}}(\theta^{\star} \mid y^{\star}).
