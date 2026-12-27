@@ -26,6 +26,7 @@ Authors: Osvaldo A. Martin, Oriol Abril-Pla, Jordan Deklerk, and ArviZ-devs.
 - [Model Comparison (Case Study)](https://arviz-devs.github.io/EABM/Chapters/Case_study_model_comparison.html): A worked end-to-end example comparing several models, from fitting through LOO-CV to interpretation.
 - [Moment Matching for PSIS-LOO-CV](https://arviz-devs.github.io/EABM/Chapters/Moment_Matching.html): What to do when Pareto-k values are high, including moment matching.
 - [Model Comparison for Large Data](https://arviz-devs.github.io/EABM/Chapters/Model_comparison_large_data.html): Speeding up comparison on large datasets with subsampling and approximations to leave-one-out cross-validation.
+- [Leave-Future-Out Cross-Validation for Time Series](https://arviz-devs.github.io/EABM/Chapters/Leave_future_out.html): Evaluating time series forecasts with leave-future-out cross-validation, using PSIS to avoid most refits and scoring with ELPD or CRPS.
 
 ## Building Models
 
