@@ -852,7 +852,7 @@ Rank plots provide an alternative way to diagnose MCMC samples [@vehtari_2021]. 
 
 Let see how it works: For each parameter, we pool all chains together and sort the draws from lowest to highest. The smallest value is assigned rank 1, the next rank 2, and so on, up to the total number of samples (equal to the number of chains multiplied by the number of draws per chain). This process converts parameter values into ranks. Next, we separate the ranks back into their original chains, collecting all ranks from the first chain, the second chain, and so on. If the MCMC sampling has no issues, there is no reasons for one chain to systematically have higher or lower ranks than the others, hence the ranks should be uniformly distributed within each chain. @fig-rank_plot_steps shows an example for two chains.
 
-![Steps to create a rank plot](/home/osvaldo/proyectos/06_Tutoriales/BDA_packet/figs/rank_plot_steps.pdf){#fig-rank_plot_steps}
+![Steps to create a rank plot](../img/rank_plot_steps.pdf){#fig-rank_plot_steps}
 
 
 To assess uniformity, one simple approach is to plot a histogram of the ranks. However, histogram results can be sensitive to bin choices. An alternative is to plot the empirical cumulative distribution function (CDF) of the ranks. This method avoids binning and does not requires any complex processing. Instead of using raw ranks (ranging from 1 to the total number of samples), we can use fractional ranks, which values range from 0 to 1. In the ideal case, the empirical CDF follows the standard uniform distribution, a diagonal line from (0,0) to (1,1), as shown in  the top panel of @fig-post_pred_uniform_cdf. Large deviations from this line indicate sampling issues.
@@ -1202,7 +1202,7 @@ az.plot_parallel(
 
 ## What to do when the diagnoses are wrong?
 
-* More samples or more tuning steps. This is usually only useful when the problems are minor. For example, if the effective sample size is slightly lower than desired, or $ \hat{R} $ is slightly above 1.01, increasing the number of draws can help improve the estimates.
+* More samples or more tuning steps. This is usually only useful when the problems are minor. For example, if the effective sample size is slightly lower than desired, or $\hat{R}$ is slightly above 1.01, increasing the number of draws can help improve the estimates.
 
 * Burn-in. Modern software like PyMC uses several draws to tune the hyper-parameters of the sampling methods. These draws are automatically eliminated, in general this makes it unnecessary to perform burn-in manually.
 
@@ -1715,16 +1715,16 @@ $$
 
 Thus, we can see the computation of the marginal p-value as an application of the Probability Integral Transform. In practice we may not know the CDF, but as long as we have samples from a distribution, like the posterior predictive, we can compute the empirical CDF (ECDF). 
 
-The CDF of the standard Uniform distribution is a diagonal line that goes from (0, 0) to (1,1), as shown in @fig-post_pred_uniform_cdf. 
+The CDF of the standard Uniform distribution is a diagonal line that goes from (0, 0) to (1,1), as shown in @fig-post_ppc_uniform_cdf. 
 ```{python}
-#| label: fig-post_pred_uniform_cdf
+#| label: fig-post_ppc_uniform_cdf
 #| fig-cap: "The CDF of the standard Uniform distribution."
 pz.Uniform(0, 1).plot_cdf()
 ```
 
 We can compute the ECDF from our samples and compare it to this line. Deviations from this line may indicate problems with the model. This is a very simple to interpret visualization. That's the basic idea, but there are a few additional ingredients that can make this visualization more informative and easier to interpret.
 
-The disadvantage of visualization like @fig-post_pred_uniform_cdf is that all the "action" is close to the diagonal and then most of the plot is just blank space. A simple *trick* to improve the *data-ink* ratio is to render the difference between the observed and expected cumulative distribution functions, the $\Delta$-ECDF, as shown in @fig-post_ppc_pit_ecdf. This makes deviations from uniformity more visible, as they will appear as peaks and valleys in the plot. 
+The disadvantage of visualization like @fig-post_ppc_uniform_cdf is that all the "action" is close to the diagonal and then most of the plot is just blank space. A simple *trick* to improve the *data-ink* ratio is to render the difference between the observed and expected cumulative distribution functions, the $\Delta$-ECDF, as shown in @fig-post_ppc_pit_ecdf. This makes deviations from uniformity more visible, as they will appear as peaks and valleys in the plot. 
 
 Another potential issue with this visualization is that it can be difficult to interpret the magnitude of the deviations from uniformity. Due to finite sample size we should expect deviations from uniformity even if the model is good, so how can we know if a deviation from uniformity is larger than expected? One way to address this issue is to add a uniformity test to the visualization. This test can help us determine when a deviation from uniformity is larger than expected, and it can also help us identify which points contribute the most to the rejection of the null hypothesis of uniformity.
 
@@ -2525,7 +2525,7 @@ We can simplify this expression by noticing that
 
 $$p_{\text{post}}(\theta^{\star} \mid y^{\star}, \theta^{\star\star}) = p_{\text{post}}(\theta^{\star} \mid y^{\star})$$,
 
-because $\theta^{\star\star}$ provides no additional information once $ y^{\star}$ is known. Thus, we have:
+because $\theta^{\star\star}$ provides no additional information once $y^{\star}$ is known. Thus, we have:
 
 $$
 p_{\text{SBC}}(y^{\star}, \theta^{\star}, \theta^{\star\star}) = p_{\text{prior}}(\theta^{\star\star}) \: p_{\text{obs}}(y^{\star} \mid \theta^{\star\star}) \: p_{\text{post}}(\theta^{\star} \mid y^{\star}).
@@ -3395,7 +3395,7 @@ $$
 
 The covariance term is crucial and often overlooked in practice. When models make similar predictions for most observations, which is common when comparing related models, the predictions are highly correlated, making $\operatorname{Cov}(\operatorname{elpd}_A, \operatorname{elpd}_B)$ large and positive. This correlation dramatically reduces the variance of the difference compared to naively summing individual variances.
 
-This is why using a common subsample across models is essential. Different random subsamples lose this correlation and fail to capture the variance reduction, whereas the same subsample preserves the correlation structure and accurately estimates both $\operatorname{elpd}_D$ and its much smaller variance, for an exmple see @sec-sec-model-comparison-large-data.
+This is why using a common subsample across models is essential. Different random subsamples lose this correlation and fail to capture the variance reduction, whereas the same subsample preserves the correlation structure and accurately estimates both $\operatorname{elpd}_D$ and its much smaller variance, for an exmple see @sec-model-comparison-large-data.
 
 ### Previous approaches and practical limitations
 
@@ -5250,7 +5250,7 @@ result = pz.Roulette()
 
 And this gif should give you an idea on how to use it.
 
-![To elicit a distribution, we can interactively *draw* a histogram, and Roulette will identify the distribution that best matches it.](../img/roulette.gif){#fig-prior_anxiety}
+![To elicit a distribution, we can interactively *draw* a histogram, and Roulette will identify the distribution that best matches it.](../img/roulette.gif){#fig-roulette}
 
 
 
