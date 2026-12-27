@@ -498,16 +498,16 @@ $$
 
 Thus, we can see the computation of the marginal p-value as an application of the Probability Integral Transform. In practice we may not know the CDF, but as long as we have samples from a distribution, like the posterior predictive, we can compute the empirical CDF (ECDF). 
 
-The CDF of the standard Uniform distribution is a diagonal line that goes from (0, 0) to (1,1), as shown in @fig-post_pred_uniform_cdf. 
+The CDF of the standard Uniform distribution is a diagonal line that goes from (0, 0) to (1,1), as shown in @fig-post_ppc_uniform_cdf. 
 ```{python}
-#| label: fig-post_pred_uniform_cdf
+#| label: fig-post_ppc_uniform_cdf
 #| fig-cap: "The CDF of the standard Uniform distribution."
 pz.Uniform(0, 1).plot_cdf()
 ```
 
 We can compute the ECDF from our samples and compare it to this line. Deviations from this line may indicate problems with the model. This is a very simple to interpret visualization. That's the basic idea, but there are a few additional ingredients that can make this visualization more informative and easier to interpret.
 
-The disadvantage of visualization like @fig-post_pred_uniform_cdf is that all the "action" is close to the diagonal and then most of the plot is just blank space. A simple *trick* to improve the *data-ink* ratio is to render the difference between the observed and expected cumulative distribution functions, the $\Delta$-ECDF, as shown in @fig-post_ppc_pit_ecdf. This makes deviations from uniformity more visible, as they will appear as peaks and valleys in the plot. 
+The disadvantage of visualization like @fig-post_ppc_uniform_cdf is that all the "action" is close to the diagonal and then most of the plot is just blank space. A simple *trick* to improve the *data-ink* ratio is to render the difference between the observed and expected cumulative distribution functions, the $\Delta$-ECDF, as shown in @fig-post_ppc_pit_ecdf. This makes deviations from uniformity more visible, as they will appear as peaks and valleys in the plot. 
 
 Another potential issue with this visualization is that it can be difficult to interpret the magnitude of the deviations from uniformity. Due to finite sample size we should expect deviations from uniformity even if the model is good, so how can we know if a deviation from uniformity is larger than expected? One way to address this issue is to add a uniformity test to the visualization. This test can help us determine when a deviation from uniformity is larger than expected, and it can also help us identify which points contribute the most to the rejection of the null hypothesis of uniformity.
 

@@ -163,7 +163,7 @@ result = pz.Roulette()
 
 And this gif should give you an idea on how to use it.
 
-![To elicit a distribution, we can interactively *draw* a histogram, and Roulette will identify the distribution that best matches it.](../img/roulette.gif){#fig-prior_anxiety}
+![To elicit a distribution, we can interactively *draw* a histogram, and Roulette will identify the distribution that best matches it.](../img/roulette.gif){#fig-roulette}
 
 
 

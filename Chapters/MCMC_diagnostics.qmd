@@ -140,7 +140,7 @@ Rank plots provide an alternative way to diagnose MCMC samples [@vehtari_2021]. 
 
 Let see how it works: For each parameter, we pool all chains together and sort the draws from lowest to highest. The smallest value is assigned rank 1, the next rank 2, and so on, up to the total number of samples (equal to the number of chains multiplied by the number of draws per chain). This process converts parameter values into ranks. Next, we separate the ranks back into their original chains, collecting all ranks from the first chain, the second chain, and so on. If the MCMC sampling has no issues, there is no reasons for one chain to systematically have higher or lower ranks than the others, hence the ranks should be uniformly distributed within each chain. @fig-rank_plot_steps shows an example for two chains.
 
-![Steps to create a rank plot](/home/osvaldo/proyectos/06_Tutoriales/BDA_packet/figs/rank_plot_steps.pdf){#fig-rank_plot_steps}
+![Steps to create a rank plot](../img/rank_plot_steps.pdf){#fig-rank_plot_steps}
 
 
 To assess uniformity, one simple approach is to plot a histogram of the ranks. However, histogram results can be sensitive to bin choices. An alternative is to plot the empirical cumulative distribution function (CDF) of the ranks. This method avoids binning and does not requires any complex processing. Instead of using raw ranks (ranging from 1 to the total number of samples), we can use fractional ranks, which values range from 0 to 1. In the ideal case, the empirical CDF follows the standard uniform distribution, a diagonal line from (0,0) to (1,1), as shown in  the top panel of @fig-post_pred_uniform_cdf. Large deviations from this line indicate sampling issues.
@@ -490,7 +490,7 @@ az.plot_parallel(
 
 ## What to do when the diagnoses are wrong?
 
-* More samples or more tuning steps. This is usually only useful when the problems are minor. For example, if the effective sample size is slightly lower than desired, or $ \hat{R} $ is slightly above 1.01, increasing the number of draws can help improve the estimates.
+* More samples or more tuning steps. This is usually only useful when the problems are minor. For example, if the effective sample size is slightly lower than desired, or $\hat{R}$ is slightly above 1.01, increasing the number of draws can help improve the estimates.
 
 * Burn-in. Modern software like PyMC uses several draws to tune the hyper-parameters of the sampling methods. These draws are automatically eliminated, in general this makes it unnecessary to perform burn-in manually.
 
