@@ -876,6 +876,165 @@ The difference estimator has strong theoretical foundations, with convergence gu
 The required assumptions are standard regularity conditions satisfied by most common parametric models including regression, GLMs, and hierarchical models. For detailed theoretical treatment of the asymptotic properties and regularity conditions, see @magnusson_2020.
 
 
+## Selection-induced bias when comparing many models {#sec-selection-induced-bias}
+
+When we compare a small handful of well-motivated models, checking `elpd_diff`, `dse`, and Pareto-$\hat{k}$ values is usually enough to gauge whether predictive differences are meaningful. The situation changes when we compare a large pool of $M$ candidate models—for instance, during exploratory variable screening, stepwise search, or sweeping across many model specifications.
+
+Because each model's PSIS-LOO-CV score $\widehat{\text{elpd}}_m$ is a noisy finite-sample estimate, picking the single highest-scoring candidate introduces **selection-induced bias** [@mclatchie_2024]. Even if none of the candidates genuinely improves out-of-sample predictions, random fluctuations in finite data make some models look better than others; the larger the candidate pool, the larger the expected gap between the lucky winner and the rest. Selecting a model solely on this noisy maximum can therefore overfit the selection step itself, yielding an overly optimistic estimate of the chosen model's predictive accuracy.
+
+### The order-statistic diagnostic in ArviZ
+
+To warn practitioners when a winning model's apparent advantage could be an artifact of comparing many candidates, `az.compare` automatically runs a lightweight order-statistic diagnostic whenever **more than 11 models** ($M \ge 12$) are compared with full PSIS-LOO-CV, following @mclatchie_2024:
+
+1. **Median baseline.** Sort all $M$ models by their estimated ELPD in descending order and select the median-ranked model (index $\lfloor M / 2 \rfloor$) as a robust baseline $M_{\text{base}}$. Using the median rather than the worst model prevents severely misspecified models in the lower tail from distorting the comparison.
+2. **ELPD differences from the median.** Compute each model's ELPD difference relative to the median baseline by summing the pointwise differences over all $N$ observations:
+   $$
+   \Delta \widehat{\text{elpd}}_m = \sum_{i=1}^{N} \left(\widehat{\text{elpd}}_{m,i} - \widehat{\text{elpd}}_{\text{base},i}\right), \qquad m = 1, \dots, M,
+   $$
+   with $\Delta \widehat{\text{elpd}}_{\text{base}} = 0$. Note the sign convention: unlike the `elpd_diff` column returned by `az.compare` (which subtracts the top-ranked reference model and is therefore non-positive), $\Delta \widehat{\text{elpd}}_m$ is measured relative to the median model, so better-than-median candidates have positive values and the top-ranked model achieves $\max_m \Delta \widehat{\text{elpd}}_m$.
+3. **Upper-half scale estimation.** Retain the upper half of candidates, $\mathcal{U} = \{m : \Delta \widehat{\text{elpd}}_m \ge \operatorname{median}(\Delta \widehat{\text{elpd}})\}$, with count $M_+ = |\mathcal{U}|$. Treating this upper half as realizations from a zero-location half-normal distribution, estimate the dispersion of candidate ELPD differences as
+   $$
+   \hat{\sigma}_{\text{cand}} = \sqrt{\frac{1}{M_+} \sum_{m \in \mathcal{U}} \left(\Delta \widehat{\text{elpd}}_m\right)^2}.
+   $$
+   Truncating at the median prevents poorly fitting models in the lower half from inflating $\hat{\sigma}_{\text{cand}}$. (In the degenerate edge case where $\hat{\sigma}_{\text{cand}} = 0$ or is non-finite—for example, if identical models are passed—`az.compare` instead raises a `UserWarning` that `"All models have nearly identical performance."`)
+4. **Null expected maximum order statistic.** Under the null hypothesis that none of the $k = M - 1$ non-baseline models truly outperforms the baseline and their differences behave as zero-mean normal fluctuations $\mathcal{N}(0, \hat{\sigma}_{\text{cand}}^2)$, approximate the expected maximum order statistic using the normal quantile heuristic [@mclatchie_2024]:
+   $$
+   \hat{\Delta}_{\max}^{\text{null}} = \Phi^{-1}\!\left(1 - \frac{1}{2k}\right) \hat{\sigma}_{\text{cand}},
+   $$
+   where $\Phi^{-1}$ is the standard normal inverse CDF. For example, with $M = 16$ models ($k = 15$), $\Phi^{-1}(1 - 1/30) \approx 1.83$: even under pure noise, the top-ranked model is expected to sit nearly $1.83\,\hat{\sigma}_{\text{cand}}$ above the median model.
+5. **Surfacing the warning.** Whenever
+   $$
+   \max_{m} \Delta \widehat{\text{elpd}}_m \le \hat{\Delta}_{\max}^{\text{null}},
+   $$
+   the best observed gain over the median model does not exceed what we would expect purely by chance, and `az.compare` issues a `UserWarning`:
+
+   > `Difference in performance potentially due to chance. See https://doi.org/10.1007/s11222-024-10442-4 for details.`
+
+### Example: surfacing the warning in `az.compare`
+
+To see this diagnostic in action, suppose we observe $N = 120$ outcomes $y_i \sim \mathcal{N}(0, 1)$ together with 15 unrelated noise predictors $x_1, \dots, x_{15} \stackrel{\text{i.i.d.}}{\sim} \mathcal{N}(0, 1)$. We fit $M = 16$ Bayesian linear regression models—an intercept-only model plus 15 single-predictor models—using a $\mathcal{N}(0, I)$ prior on the regression coefficients and known observation noise $\sigma = 1$. Because the Gaussian prior and likelihood are conjugate, we can draw exact posterior samples and pointwise log-likelihoods directly without running 16 separate MCMC samplers.
+
+```{python}
+from scipy import stats
+
+def fit_conjugate_linear(X, y, rng, sigma=1.0, tau=1.0, chains=4, draws=500):
+    _, d = X.shape
+    precision = (1.0 / tau**2) * np.eye(d) + (1.0 / sigma**2) * (X.T @ X)
+    cov = np.linalg.inv(precision)
+    mean = (1.0 / sigma**2) * (cov @ (X.T @ y))
+    beta = rng.multivariate_normal(mean, cov, size=(chains, draws))
+    mu = np.einsum("cdk,nk->cdn", beta, X)
+    log_lik = stats.norm.logpdf(y[None, None, :], loc=mu, scale=sigma)
+    return az.from_dict(
+        {
+            "posterior": {"beta": beta},
+            "log_likelihood": {"y": log_lik},
+            "observed_data": {"y": y},
+        }
+    )
+
+rng = np.random.default_rng(SEED)
+n_obs, n_predictors = 120, 15
+X_noise = rng.normal(size=(n_obs, n_predictors))
+y_null = rng.normal(size=n_obs)
+
+models_null = {"intercept": fit_conjugate_linear(np.ones((n_obs, 1)), y_null, rng)}
+for j in range(n_predictors):
+    Xj = np.column_stack([np.ones(n_obs), X_noise[:, j]])
+    models_null[f"x_{j + 1}"] = fit_conjugate_linear(Xj, y_null, rng)
+```
+
+Now we pass all 16 `DataTree` objects to `az.compare`:
+
+```{python}
+#| warning: true
+cmp_null = az.compare(models_null)
+cmp_null.head(8)
+```
+
+Even though the true data-generating process has no predictors at all, random finite-sample variation puts a noise model (`x_6`) in rank 0, slightly ahead of the true `intercept` model. Because 16 models are being compared and the top model's gain over the median model stays below the expected maximum under pure noise, `az.compare` immediately surfaces the selection-induced bias `UserWarning`. Notice also that `diag_diff` flags `|elpd_diff| < 4` and that Bayesian stacking spreads predictive weight across several models rather than putting all weight on the noisy rank-0 winner.
+
+By contrast, when one predictor genuinely carries predictive signal ($y_i = 0.6\,x_{i,1} + \epsilon_i$), comparing the exact same 16 model structures produces a clear separation for `x_1` and triggers no selection-bias warning:
+
+```{python}
+#| warning: true
+y_signal = 0.6 * X_noise[:, 0] + y_null
+
+models_signal = {"intercept": fit_conjugate_linear(np.ones((n_obs, 1)), y_signal, rng)}
+for j in range(n_predictors):
+    Xj = np.column_stack([np.ones(n_obs), X_noise[:, j]])
+    models_signal[f"x_{j + 1}"] = fit_conjugate_linear(Xj, y_signal, rng)
+
+cmp_signal = az.compare(models_signal)
+cmp_signal.head(5)
+```
+
+@fig-selection-induced-bias illustrates the diagnostic in both regimes by plotting each model's ELPD difference relative to the median baseline against the order-statistic null threshold $\hat{\Delta}_{\max}^{\text{null}}$. In the pure-noise case, all 16 models remain inside the chance zone (left), whereas in the signal case `x_1` rises far beyond the null threshold (right).
+
+```{python}
+#| code-fold: true
+#| label: fig-selection-induced-bias
+#| fig-cap: "Order-statistic diagnostic for selection-induced bias across 16 models. Left: under pure noise, the highest-scoring model remains inside the chance zone $(0, \\hat{\\Delta}_{\\max}^{\\mathrm{null}}]$ and `az.compare` raises a warning. Right: when $x_1$ carries genuine predictive signal, its ELPD gain over the median model clears the null threshold and no warning is raised."
+def order_stat_summary(models, cmp_df):
+    loos = {name: az.loo(dt, pointwise=True) for name, dt in models.items()}
+    order = list(cmp_df.index)
+    baseline = order[len(order) // 2]
+    diffs = np.array([
+        float(np.sum(np.ravel(loos[m].elpd_i) - np.ravel(loos[baseline].elpd_i)))
+        for m in order
+    ])
+    upper = diffs[diffs >= np.median(diffs)]
+    candidate_sd = np.sqrt(np.mean(upper**2))
+    threshold = stats.norm.ppf(1 - 1 / (2 * (len(order) - 1)), loc=0, scale=candidate_sd)
+    return order, baseline, diffs, threshold
+
+fig, axes = plt.subplots(1, 2, figsize=(10.5, 5.0), layout="constrained")
+scenarios = [
+    ("Pure noise (warning triggered)", models_null, cmp_null),
+    (r"Genuine signal in $x_1$ (no warning)", models_signal, cmp_signal),
+]
+
+for ax, (title, models, cmp_df) in zip(axes, scenarios):
+    order, baseline, diffs, threshold = order_stat_summary(models, cmp_df)
+    y_pos = np.arange(len(order))
+    colors = ["C1" if d > threshold else "C0" for d in diffs]
+
+    ax.axvspan(
+        0,
+        threshold,
+        color="C2",
+        alpha=0.14,
+        label=r"Chance zone $(0, \hat{\Delta}_{\max}^{\mathrm{null}}]$",
+    )
+    ax.axvline(0, color="0.5", linestyle=":", linewidth=1.2, label=f"Median baseline ({baseline})")
+    ax.axvline(threshold, color="C2", linestyle="--", linewidth=1.6, label=rf"Null threshold ({threshold:.2f})")
+    ax.hlines(y_pos, 0, diffs, color="0.75", linewidth=1.2, zorder=2)
+    ax.scatter(diffs, y_pos, c=colors, s=42, zorder=3)
+
+    ax.set_yticks(y_pos)
+    ax.set_yticklabels(order, fontsize=9)
+    ax.invert_yaxis()
+    ax.set_xlabel(r"$\Delta \widehat{\mathrm{elpd}}_m$ relative to median model")
+    ax.set_title(title)
+    ax.legend(loc="lower right", fontsize=8.5, frameon=True, facecolor="white", framealpha=0.92)
+```
+
+### Scope, limitations, and practical remedies
+
+Keep a few important boundaries in mind when interpreting this warning:
+
+* **More than 11 models only.** The check is skipped when $M \le 11$ because estimating $\hat{\sigma}_{\text{cand}}$ from too few upper-half candidates is unreliable. With a small set of models, selection-induced bias is typically modest, though you should still evaluate `elpd_diff` alongside `dse` and domain knowledge.
+* **Full PSIS-LOO-CV only.** The diagnostic is not executed when comparing subsampled LOO results from `az.loo_subsample` (see @sec-subsampledloo-theory), because subsampling introduces additional approximation variance that is not accounted for in the order-statistic null distribution.
+* **A lightweight alarm, not a guarantee.** The Gaussian order-statistic heuristic assumes that candidate ELPD differences fluctuate roughly normally around the median model. In compounded sequential searches (such as greedy forward selection) or pools heavily skewed by many poor models, selection-induced bias can still occur without triggering the warning [@mclatchie_2024].
+
+When `az.compare` surfaces a selection-induced bias warning, avoid selecting a single winner based on LOO-CV alone. Instead, consider:
+
+* **Bayesian stacking (@sec-model-averaging)** to combine predictive distributions across plausible models rather than committing to one candidate.
+* **Continuous model expansion** using regularizing or shrinkage priors to include candidate predictors jointly in one richer model.
+* **Projection predictive variable selection (@sec-variable-selection)** when a sparser submodel is genuinely needed, projecting a full reference model's posterior rather than picking subsets via noisy LOO differences [@piironen_2020; @mclatchie_2023].
+* **Nested cross-validation or a held-out test set** when discrete model selection over many candidates is unavoidable and an unbiased estimate of the selected model's predictive accuracy is required [@mclatchie_2024].
+
+
 ## Absolute metrics
 
 In the previous sections, we have seen how to compare models using relative metrics. By relative we mean that we are comparing the models with respect to each other. For example, we can say that model A is better than model B because it has a higher ELPD value. But we can not, in general, judge a single model by its ELPD alone. 
@@ -926,7 +1085,7 @@ In many cases, there is no need to do model selection at all. The best approach 
 
 * **CV does not directly answer "Is there an effect?"** Using CV to compare a model with an additional term to a model without that term is a form of null hypothesis testing. If CV prefers the simpler model, it does not necessarily mean the effect is exactly zero. It may be that the effect is too small to improve predictions, or that it is correlated with other predictors and does not provide additional information. In such cases, examining the posterior distribution of the relevant coefficient is often more informative.
 
-* **Avoid selection-induced bias with many models.** When comparing a large number of models (e.g., in variable selection), the selection process itself can overfit. The model chosen may appear better than it truly is because we selected it based on its performance in a specific sample. If only a few models are compared, this bias is usually negligible. But with many models, more sophisticated approaches such as projective inference may be needed (See @sec-variable-selection).
+* **Avoid selection-induced bias with many models.** When comparing a large number of models (e.g., in variable selection), the selection process itself can overfit. The model chosen may appear better than it truly is because we selected it based on its performance in a specific sample. If only a few models are compared, this bias is usually negligible. But with many models, the order-statistic diagnostic in `az.compare` (see @sec-selection-induced-bias) can flag chance differences, and more sophisticated approaches such as projective inference may be needed (see @sec-variable-selection).
 
 * **Simple models with no posterior dependencies.** For simple models where parameters are independent and the model is correctly specified, examining the marginal posterior may be sufficient. Cross-validation introduces additional variability and may not provide substantial benefits.
 
