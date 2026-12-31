@@ -6,6 +6,13 @@ pagetitle: "Presenting Bayesian Results | EABM"
 
 # Presentation of Results  {#sec-presentation-results}
 
+```{python}
+#| echo : false
+#| warning: false
+import arviz as az
+import pandas as pd
+```
+
 For Bayesian analysis, we consider that adopting a Bayesian workflow, rather than just Bayesian inference, is central to reducing most of the typical problems found in Bayesian data analysis [@gelman_2020; @martin_2022]. Such workflow is discussed in detail by [@gelman_2020] and we provide a brief summary of it in @sec-bayesian-workflow. A report of the results of a Bayesian analysis should help reflect such workflow.
 
 The presentation of the results will depend on the audience, the context, and the goals of the analysis. For example, a presentation for a scientific paper will be different from a presentation for a business meeting. However, there are some general principles that can be applied to any presentation of results. Additionally, modern Bayesian analysis can be a complex process, and it is important to present the results in a way that is clear and understandable for the audience. This can be achieved by using visualizations, summaries, and explanations that are tailored to the audience's level of expertise and familiarity with Bayesian analysis. Usually, the results will be split into two parts, one that provides the most important results and a second part that provides more details for those who are interested in the technical aspects of the analysis. For example, for a scientific paper, the first part should be included in the main text, while the second part can be included in the supplementary material. For a business meeting, the first part can be presented in a slide deck, while the second part can be included in a report or a technical document. Additionally, many of the details could be included in the code itself, that is stored in a repository, so that interested readers can access it and reproduce the analysis. For scientific results public repositories like [Zenodo](https://zenodo.org/), [GitHub](https://github.com/) or [GitLab](https://gitlab.com/) can be used to store the code and data. 
@@ -45,4 +52,103 @@ The presentation of the results will depend on the audience, the context, and th
     * If using PSIS-LOO-CV @sec-model-comparison for model comparison, report the expected log predictive density (ELPD) and the standard error of the ELPD. This is important to assess the robustness of the results to the choice of model. If the model comparison is not relevant, explain why it is not relevant.
 
 
-## Monte Carlo Standard error and accuracy
+## Monte Carlo standard error and precision {#sec-reporting-precision}
+
+When running MCMC sampler we first need to ensure that the chains have converged and mixed well as discussed in @sec-mcmc-diagnostics. The effective sample size (ESS) is scale-free, which makes it a good sampling diagnostic, but when reporting results we also need the Monte Carlo standard error (MCSE), which is on the same scale as the estimate, to evaluate if we have enough draws to achieve the desired precision.
+
+It is important, at this point, to keep in mind the distinction between the posterior uncertainty and the uncertainty due to finite MCMC sampling. The MCSE tells us how much a particular estimate, such as a mean, standard deviation, or quantile, would vary if we repeated the computation with the same model and data but a different random seed.
+
+In the next sections, we discuss how to use the MCSE to determine the number of digits to report for our estimates. We also recommend you to check the case study [How many iterations to run and how many digits to report](https://arviz-devs.github.io/bayesian-workflow/digits/digits.html).
+
+### How many digits does the computation support?
+
+Suppose we want to report the posterior mean of a parameter of interest. Once we have checked that the sampling diagnostics look fine, we can use the MCSE of the mean to judge the precision of our estimate. Assuming the Monte Carlo error is approximately normal, the estimate plus or minus two MCSEs gives an approximate 95% interval for the value we would obtain in repeated computations with the same model and data but a different random seed.
+
+Suppose we got a mean of 12.327... Python/NumPy usually display a lot of irrelevant digits, we are truncating it for readability. Suppose we also got a MCSE for the mean of 0.006. The interval is then 12.327 ± 0.012, that is, from 12.315 to 12.339. After the first decimal place, we expect the values to vary due to Monte Carlo error. So we can not report more precision than 12.3. If one decimal place is enough, then this is fine.
+
+If instead we need more precision, we should run the sampler longer and check the MCSE again. But we should take into account that reducing the MCSE by a factor of two requires quadrupling the number of draws, because the MCSE decreases in proportion to $1/\sqrt{S}$, where $S$ is the number of draws.
+
+Depending on your background you may find this recommendation odd. Let's see, in experimental sciences, it is common to report a measurement with all the digits that the instrument can determine reliably, plus one more that is uncertain. For example, with a ruler marked in millimetres, we might report a length of 42.8 mm(see [significant figures](https://en.wikipedia.org/wiki/Significant_figures)). So someone reading this numbers will know that the first decimal digit is within the error of the measurement.
+
+If we think of MCMC as our measuring instrument, and the MCSE as the error of the measurement device. In our example, we say that we should report 12.3. Following the experimental convention, we should report 12.33 instead. So why the difference? The main reason is that we want to focus on the posterior uncertainty without also having to consider the Monte Carlo error, so we adopt a more conservative approach and report only the digits that are reliable given the MCSE.
+
+
+### How many digits do we really need?
+
+The MCSE tells us the largest number of digits worth reporting; anything beyond that is just noise. Nevertheless, we often need fewer digits than that. When deciding how many digits to report, we should also consider the posterior uncertainty and the context of our analysis.
+
+The posterior standard deviation tells us how uncertain we are about the parameter itself. If it is large relative to the last digit we report, that digit adds little information, even if we have computed it precisely. Suppose the posterior mean is 12.3 and the posterior standard deviation is 3. If the posterior is approximately normal, the 90% HDI would be approximately [7.4, 17.2]. Plausible values of the parameter differ by several units, so reporting 12 [7, 17] may be enough as adding more decimals would hardly change our conclusions and just make the reported numbers more difficult to read.
+
+Context matters too. For a cooking recipe, an oven temperature rounded to the nearest 10 degrees is usually enough, while when discussing climate change, a precision of 1 or 0.1 degrees may be necessary.
+
+
+### Example from the eight-schools model
+
+Suppose we want to compare the tutoring effects at Choate and Deerfield from the eight-schools model. We compute the contrast by subtracting the two school effects within each posterior draw to preserve their posterior dependence.
+
+```{python}
+#| code-fold: true
+#| code-summary: "Show the code for more details"
+
+dt = az.load_arviz_data("non_centered_eight")
+theta = dt.posterior["theta"]
+contrast = theta.sel(school="Choate") - theta.sel(school="Deerfield")
+lower, upper = contrast.quantile([0.05, 0.95], dim=("chain", "draw")).values
+
+pd.DataFrame(
+    {
+        "Estimate": [contrast.mean().item(), lower, upper],
+        "MCSE": [
+            az.mcse(contrast).item(),
+            az.mcse(contrast, method="quantile", prob=0.05).item(),
+            az.mcse(contrast, method="quantile", prob=0.95).item(),
+        ],
+    },
+    index=["Posterior mean", "5th percentile", "95th percentile"],
+).round(2)
+```
+To decide how many digits we can trust, we apply the same rule of thumb as before, taking each estimate plus or minus two MCSEs. For the posterior mean, this gives an interval from 0.87 to 1.40. In this example even the ones/units change, so if we  round the value to the units we can report the mean as about 1.
+
+The ends of the credible interval are less precise. For the 5th percentile, plus or minus two MCSEs goes from about -8 to -6, and for the 95th percentile from about 9 to 12. The 90% credible interval goes from about −7 to 11, so there is considerable uncertainty about which school benefited more.
+
+Does this matter? The interval is about 17 units wide, and shifting its ends by one unit or so would not change our conclusions. For a report to the schools, we could write:
+
+> The estimated tutoring effect was about 1 unit higher at Choate than at Deerfield. The 90% credible interval spans several units in either direction, so there is considerable uncertainty about which school benefited more.
+
+
+### Example from a rugby model
+
+In this example the parameter `home` measures the advantage of playing at home, on the log scale.
+
+```{python}
+#| code-fold: true
+#| code-summary: "Show the code for more details"
+
+dt = az.load_arviz_data("rugby")
+home = dt.posterior["home"]
+
+pd.DataFrame(
+    {
+        "Mean": [home.mean().item()],
+        "SD": [home.std().item()],
+        "MCSE": [az.mcse(home).item()],
+    },
+    index=["home"],
+).round(3)
+```
+
+The posterior mean is 0.162, and its MCSE is about 0.001. Taking the mean plus or minus two MCSEs gives an interval from 0.160 to 0.164. The third decimal place is uncertain. Thus, the computation supports reporting two decimal places.
+
+Do we need more decimal places? The posterior standard deviation is 0.04, which is larger than the MCSE. There is little reason to increase the number of iterations to increase precision. We can report a home advantage of about 0.16. Because the model uses a log link, this means that playing at home multiplies the expected score by about 1.17. In other words, a team playing at home is expected to score about 17% more, all else being equal. Depending on the context, we may even say "playing at home gives almost a 20% boost."
+
+### Rounding in ArviZ
+
+The function [`az.summary`](https://python.arviz.org/projects/stats/en/stable/api/generated/arviz_stats.summary.html) applies automatic rounding rules designed to reduce the number of unnecessary digits. These are default and you are free to change them if wanted by using the `round_to` argument.
+
+When the summary table contains both a statistic and its corresponding MCSE, such as `mean` and `mcse_mean`, the statistic is rounded based on the magnitude of twice its MCSE. The MCSE itself is displayed to two significant figures by default.
+
+```{python}
+az.summary({"contrast": contrast.values}, ci_prob=0.9)
+```
+
+The posterior mean is displayed as 1.1, with an MCSE of 0.13. Twice the MCSE is 0.26, so the first decimal place is uncertain. ArviZ nevertheless retains this digit, in line with the experimental convention of keeping an uncertain digit. In a report, we may prefer to round the mean further and write approximately 1.
